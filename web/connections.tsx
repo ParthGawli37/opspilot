@@ -1,8 +1,9 @@
 import { type ReactNode, useState } from 'react';
 import type { Settings } from '../server/db.ts';
+import { AiCard, type AiInfo, McpCard, type McpInfo } from './ai-cards.tsx';
 import { call, Load, plural, useAct, useData, useUi, when } from './lib.tsx';
 
-interface Conn { settings: Settings; hasKey: boolean; hasGoogleId: boolean; redirect: string; accounts: { gmail: string[]; clickup: string[]; github: string[] }; visibleChats: string[]; connectors: { id: string; label: string; connected: boolean; state: string; detail: string; lastSync: string | null }[]; documents: { id: number; name: string; state: string }[] }
+interface Conn { settings: Settings; ai: AiInfo; mcp: McpInfo; hasGoogleId: boolean; redirect: string; accounts: { gmail: string[]; clickup: string[]; github: string[] }; visibleChats: string[]; connectors: { id: string; label: string; connected: boolean; state: string; detail: string; lastSync: string | null }[]; documents: { id: number; name: string; state: string }[] }
 const Ext = ({ href, children }: { href: string; children: ReactNode }) => <a href={href} target="_blank" rel="noreferrer">{children}</a>;
 
 export function Connections() {
@@ -16,9 +17,11 @@ export function Connections() {
     const Card = ({ id, children }: { id: string; children: ReactNode }) => { const x = c(id); return <section className="sheet pad tight"><div className="head"><h2>{x.label}</h2><span className={`tag ${x.state === 'ready' ? 'good' : x.state === 'error' ? 'late' : x.state === 'off' ? '' : 'wait'}`}>{x.state === 'ready' ? 'Connected' : x.state === 'off' ? 'Off' : x.state === 'error' ? 'Problem' : x.state === 'needs you' ? 'Needs you' : 'Starting'}</span></div>
       <p className={x.state === 'error' ? 'late-text' : 'sub'}>{x.detail}{x.lastSync ? `. Last checked ${when(x.lastSync)}.` : ''}</p>{children}{x.connected && <div><button className="btn" disabled={busy} onClick={() => act(() => call<{ added: number }>(`/connections/${id}/sync`, 'POST', {}), (r) => (r.added ? `${plural(r.added, 'new item')} brought in` : 'Nothing new'))}>Check now</button></div>}</section>; };
     const accounts = (kind: 'gmail' | 'clickup' | 'github') => d.accounts[kind].map((a) => <div className="row" key={a}><b>{a}</b><button className="link small" onClick={() => act(() => call(`/connections/${kind}/${encodeURIComponent(a)}`, 'DELETE'), 'Disconnected')}>Disconnect</button></div>);
-    return <div className="stack"><div className="tight"><h1>Connections</h1><p className="sub">OpsPilot can only read from these sources. Keys are encrypted on this computer.</p></div>
+    return <div className="stack"><div className="tight"><h1>Connections</h1><p className="sub">Choose the AI, then connect your accounts. OpsPilot can only read from them. Keys are encrypted on this computer.</p></div>
       {meta.demo && <p className="notice">This is the sample workspace. Start OpsPilot with "npm start" to connect your own accounts.</p>}
-      <div className="cols">
+      <div className="cols cards">
+        <AiCard s={s} ai={d.ai} />
+        <McpCard on={s.mcpOn} mcp={d.mcp} demo={meta.demo} />
         <section className="sheet pad tight"><h2>You</h2><form className="tight" onSubmit={(e) => { e.preventDefault(); void set({ myNames: (f.names ?? s.myNames.join(', ')).split(',').map((x) => x.trim()).filter(Boolean) }); }}><label className="field">Your name, as it appears in chats<input value={f.names ?? s.myNames.join(', ')} onChange={(e) => setF({ ...f, names: e.target.value })} placeholder="Sam, Sam Lee" /></label><div><button className="btn">Save name</button></div></form></section>
 
         {Card({ id: 'whatsapp', children: <>
@@ -53,12 +56,6 @@ export function Connections() {
           <label className="field">Write the daily report at<select value={s.reportHour} onChange={(e) => set({ reportHour: Number(e.target.value) })}>{Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{`${String(h).padStart(2, '0')}:00`}</option>)}</select></label>
           <label className="field">Dates like 03/02 mean<select value={String(s.dayFirst)} onChange={(e) => set({ dayFirst: e.target.value === 'true' })}><option value="true">3 February</option><option value="false">March 2</option></select></label></section>
 
-        <section className="sheet pad tight"><div className="head"><h2>Claude (optional)</h2><span className={`tag ${meta.ai ? 'good' : ''}`}>{meta.ai ? 'On' : 'Off'}</span></div>
-          <p className="sub">OpsPilot works without this. Its own reader runs entirely on this computer and costs nothing. If you add a key later, Claude reads your messages instead and finds more, but their text is then sent to Anthropic and billed to your API account.</p>
-          {meta.readerError && <p className="late-text small">Last problem: {meta.readerError}</p>}
-          {d.hasKey && <label className="field">Model<input key={s.model} defaultValue={s.model} onBlur={(e) => { const m = e.target.value.trim(); if (m && m !== s.model) void set({ model: m }); }} /></label>}
-          {d.hasKey ? <div className="row"><label className="row" style={{ gap: 6 }}><input type="checkbox" checked={s.useAi} onChange={(e) => set({ useAi: e.target.checked })} />Use Claude</label><button className="link" onClick={() => act(() => call('/secrets/anthropic', 'DELETE'), 'Key removed')}>Remove key</button></div>
-            : <form className="tight" onSubmit={(e) => { e.preventDefault(); void act(() => call('/secrets/anthropic', 'PUT', { value: f.key }), 'Key saved').then(() => wipe('key')); }}><label className="field">Claude API key<input type="password" autoComplete="off" {...bind('key')} /></label><div className="row"><button className="btn" disabled={!f.key}>Save key</button><Ext href="https://platform.claude.com/settings/keys">Get a key</Ext></div></form>}</section>
       </div></div>;
   }}</Load>;
 }

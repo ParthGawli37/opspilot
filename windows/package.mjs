@@ -9,7 +9,7 @@ const get = async (path) => { const r = await fetch(`${base}/${path}`); if (!r.o
 
 rmSync('out', { recursive: true, force: true }); mkdirSync(app, { recursive: true });
 execSync('npm run build', { stdio: 'inherit' });
-for (const p of ['server', 'web/dist', 'windows/tray.ps1', 'windows/opspilot.ico', 'package.json', 'package-lock.json', 'README.md']) cpSync(p, `${app}/${p}`, { recursive: true });
+for (const p of ['server', 'web/dist', 'dist', 'windows/tray.ps1', 'windows/opspilot.ico', 'package.json', 'package-lock.json', 'README.md']) cpSync(p, `${app}/${p}`, { recursive: true });
 execSync('npm ci --omit=dev --ignore-scripts --no-audit --no-fund', { cwd: app, stdio: 'inherit' });
 const [exe, sums, license] = await Promise.all([get('win-x64/node.exe'), get('SHASUMS256.txt'), fetch(`https://raw.githubusercontent.com/nodejs/node/${NODE}/LICENSE`).then((r) => { if (!r.ok) throw new Error('Node.js license'); return r.text(); })]);
 const want = sums.toString().split('\n').find((l) => l.endsWith('  win-x64/node.exe'))?.split(' ')[0];

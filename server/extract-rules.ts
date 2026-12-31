@@ -1,7 +1,7 @@
 import type { ExtractedItem, ItemType, Message, Priority } from './types.ts';
 import { clip, tokens } from './text.ts';
 
-/** The built-in reader, used when no Claude API key is set. It recognises common phrasing in English and in Hindi written with English letters. */
+/** The built-in reader, used when no AI key is set. It recognises common phrasing in English and in Hindi written with English letters. */
 const NEG = /\b(not|n't|cannot|can't|yet|pending|until|once|when|if|after|will be|still|waiting|unless|before|should be|nahi|nahin|abhi|baaki)\b/i;
 const HARD_BLOCK = /\b(blocked|stuck|can'?t (proceed|continue|test|start|move)|cannot (proceed|continue|test|start|move)|unable to (proceed|continue|test|start))\b/i;
 const SOFT_BLOCK = /\b((nahi|nahin|nai) (aa|ho|chal|mil|kar|khul) (raha|rahe|rahi|paa)|(abhi tak )?(nahi|nahin) (mila|mili|aaya|aayi|hua|hui)|kaam (nahi|nahin)|(issue|error|problem|dikkat|dikat) (aa|ho|hai)|(expire|expired|fail|band|down|kharab|crash) ho (gaya|gayi|gaye|raha)|atka|atki|(not|n't) (been )?(sent|received|shared|working) yet|(build|deploy(ment)?|payment|test|api|login|job|webhook)s? (has )?failed|(throwing|returning|giving) (a |an )?(\d{3}|errors?)|not working|keeps failing|is failing|are failing|is down|throwing (an )?error|getting (an? )?\w* ?error|waiting (on|for))\b/i;
@@ -23,7 +23,7 @@ const LEAD = /^(hi|hello|hey|dear|ok|okay|sure|yes|also|and|so|but|just|quick (o
 const FILLER = /^(bhai|yaar|sir|hum|main|mai|jaldi se|need|remind me to|can we (?=get|have)|please|pls|plz|kindly|can you|could you|would you|i need you to|need you to|we need you to|i will|i'll|we will|we'll|let me|i'm going to|we're going to|will|also|i'm(?= blocked| stuck| unable)|i am(?= blocked| stuck| unable))\s+/i;
 
 function titleFrom(sentence: string, type: ItemType, deadline: string | null): string {
-  let t = sentence.replace(/@/g, '').trim();
+  let t = sentence.replace(/@/g, '').replace(/^\s*(?:[-*•▪●]+|\d+[.)])\s*/, '').trim();
   for (let i = 0; i < 4; i++) t = t.replace(LEAD, '').trim();
   if (type !== 'question') {
     if (deadline) t = t.replace(new RegExp(`\\s*\\b(by|before|on|until|till|due|within|in|latest by)?\\s*${deadline.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i'), '');
@@ -50,13 +50,19 @@ function classify(s: string): [ItemType, number] | null {
   return null;
 }
 
+const MARKED = /^\s*(?:[-*•▪●✅✔➡️]|\d+[.)|]|\|)\s*\S/u;
 export function extractWithRules(m: Pick<Message, 'id' | 'body' | 'sender' | 'is_me' | 'partial'>, opts: { isDocument?: boolean } = {}): ExtractedItem[] {
   const out: ExtractedItem[] = [];
-  const sentences = m.body.split(/\n+|(?<=[.!?])\s+(?=\S)/).map((s) => s.trim()).filter((s) => s.length > 5 && s.length < 600);
+  const text = m.body.replace(/<?This message was edited>?/gi, '').trim(); const rows = text.split(/\n+/);
+  // A long list of points or a pasted table is an announcement or notes. Only plain requests in it count.
+  const listed = !opts.isDocument && rows.filter((r) => MARKED.test(r)).length >= 5;
+  const sentences = text.split(/\n+|(?<=[.!?])\s+(?=\S)/).map((s) => s.trim()).filter((s) => s.length > 5 && s.length < 600);
   for (const s of sentences) {
     const hit = classify(s);
     if (!hit) continue;
     const [type, base] = hit;
+    if (!opts.isDocument && /\|.*\|/.test(s)) continue; // A row of a table.
+    if (listed && !(type === 'request' && /^\W*(\d+[.)]\s*)?(please|pls|plz|kindly|can you|could you|need you)\b/i.test(s))) continue;
     if (opts.isDocument && !['requirement', 'request', 'approval_needed'].includes(type)) continue;
     const dl = HINDI_DEADLINE.exec(s) ?? DEADLINE.exec(s) ?? (type === 'request' || type === 'commitment' ? HINDI_DAY.exec(s) : null);
     const deadlinePhrase = dl ? (dl[1] ?? dl[2]) : null;

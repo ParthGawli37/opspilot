@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
+import type { Note } from '../server/notes.ts';
+import { startAgent } from './agent.tsx';
 import { PRIORITIES, STORED_STATUSES, type TaskView } from '../server/types.ts';
 import { call, DraftBox, due, Empty, Load, Status, Sure, useAct, useData, useUi, when } from './lib.tsx';
 
-interface Detail extends TaskView {
+interface Detail extends TaskView { note: Note | null;
   sources: { quote: string; confidence: number | null; message_id: number; sender: string; sent_at: string; conversation: string; connector: string; url: string | null }[];
   blocks: { id: number; title: string }[]; drafts: { id: number; recipient: string | null; tone: string; body: string; created_at: string; copied_at: string | null }[];
   research: { question: string; answer: string; sources: { title: string; url: string }[]; created_at: string }[];
@@ -18,7 +20,7 @@ export function TaskDrawer({ id, close }: { id: number; close(): void }) {
     </div></>;
 }
 function Body({ t }: { t: Detail }) {
-  const { meta, openTask, openMessage } = useUi(); const { act, busy } = useAct(); const all = useData<TaskView[]>('/tasks');
+  const { meta, openTask, openMessage, go } = useUi(); const { act, busy } = useAct(); const all = useData<TaskView[]>('/tasks');
   const [note, setNote] = useState(''); const [ask, setAsk] = useState('');
   const save = (patch: object) => act(() => call(`/tasks/${t.id}`, 'PATCH', patch), 'Saved');
   const text = (k: 'title' | 'owner' | 'blocked_person' | 'description', label: string) => <label className="field">{label}
@@ -30,6 +32,9 @@ function Body({ t }: { t: Detail }) {
   return <div className="stack">
     <datalist id="people">{meta.people.map((p) => <option key={p} value={p} />)}</datalist>
     <div className="tight"><h2>{t.title}</h2><div className="row"><Status s={t.displayStatus} />{due(t) && <span className={t.daysToDeadline! < 0 ? 'late-text' : 'sub'}>{due(t)}</span>}<Sure n={t.created_by === 'OpsPilot' ? t.confidence : null} /></div></div>
+    <section className="sheet pad tight">{t.note?.meaning ? <p>{t.note.meaning}</p> : <p className="sub">{meta.ai ? 'Ask the agent what this means and how to finish it.' : 'Add an AI key in Connections, and the agent can explain this and split it into steps.'}</p>}
+      {t.note?.steps.map((s, i) => <label className="row check" key={i} style={{ alignItems: 'flex-start', flexWrap: 'nowrap' }}><input type="checkbox" checked={s.done} onChange={(e) => act(() => call(`/tasks/${t.id}/steps`, 'POST', { index: i, done: e.target.checked }))} /><span className={s.done ? 'struck' : ''}>{s.text}</span></label>)}
+      <div className="row">{meta.ai && <><button className="btn main-btn" onClick={() => { go('ask'); startAgent({ taskId: t.id, text: 'Help me finish this, one small step at a time.' }); }}>Help me with this</button><button className="btn" disabled={busy} onClick={() => act(() => call(`/tasks/${t.id}/explain`, 'POST', {}), 'Explained')}>{busy ? 'Working' : t.note?.meaning ? 'Explain in more detail' : 'Explain it simply'}</button></>}<button className="btn" disabled={busy} onClick={() => act(() => call(`/tasks/${t.id}/aside`, 'POST', { days: 1 }), 'Set aside until tomorrow')}>Not today</button></div></section>
     <section className="sheet pad form2">
       <label className="field">Status<select value={t.status} onChange={(e) => save({ status: e.target.value })}>{STORED_STATUSES.map((s) => <option key={s}>{s}</option>)}</select></label>
       <label className="field">Priority<select value={t.priority} onChange={(e) => save({ priority: e.target.value })}>{PRIORITIES.map((s) => <option key={s} value={s}>{s[0].toUpperCase() + s.slice(1)}</option>)}</select></label>
@@ -60,8 +65,8 @@ function Body({ t }: { t: Detail }) {
       {t.escalations.map((x) => <p className="small" key={x.created_at}>{when(x.created_at)}: {x.note}</p>)}
     </div></section>
 
-    {(meta.ai || t.research.length > 0) && <section className="tight"><h2>Research</h2><div className="sheet pad tight">
-      {meta.ai && <form className="tight" onSubmit={(e) => { e.preventDefault(); void act(() => call<{ text: string; by: string }>(`/tasks/${t.id}/research`, 'POST', { question: ask }), (r) => (r.by === 'ai' ? 'Research finished' : r.text)); }}>
+    {(meta.aiSearch || t.research.length > 0) && <section className="tight"><h2>Research</h2><div className="sheet pad tight">
+      {meta.aiSearch && <form className="tight" onSubmit={(e) => { e.preventDefault(); void act(() => call<{ text: string; by: string }>(`/tasks/${t.id}/research`, 'POST', { question: ask }), (r) => (r.by === 'ai' ? 'Research finished' : r.text)); }}>
         <textarea rows={2} value={ask} onChange={(e) => setAsk(e.target.value)} aria-label="What to research" placeholder="Describe the technical problem. Leave out passwords and keys." />
         <div className="row"><button className="btn" disabled={busy || ask.trim().length < 5}>{busy ? 'Working' : 'Search the web'}</button></div></form>}
       {t.research.map((r) => <div className="tight" key={r.created_at}><h3>{r.question}</h3><p className="said">{r.answer}</p><p className="small">{r.sources.map((s) => <a key={s.url} href={/^https?:/.test(s.url) ? s.url : undefined} target="_blank" rel="noreferrer" style={{ display: 'block' }}>{s.title}</a>)}</p></div>)}

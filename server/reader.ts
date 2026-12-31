@@ -8,7 +8,7 @@ const BATCH = 30;
 let running = false;
 export const readerState: { lastError: string | null } = { lastError: null };
 
-/** Reads every new message once. Falls back to the rule reader without a key, or after Claude fails three times. */
+/** Reads every new message once. Falls back to the rule reader without a key, or after the AI fails three times. */
 export async function readNewMessages(db: Db, ai: Ai): Promise<number> {
   if (running) return 0;
   running = true;

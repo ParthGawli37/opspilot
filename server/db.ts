@@ -1,3 +1,4 @@
+import { type ProviderId, PROVIDERS } from './providers.ts';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -72,6 +73,9 @@ CREATE TABLE IF NOT EXISTS reminders(
   message_id INTEGER REFERENCES messages(id), due_at TEXT NOT NULL, state TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS todo_done(
   date TEXT NOT NULL, key TEXT NOT NULL, title TEXT NOT NULL, task_id INTEGER, message_id INTEGER, undo TEXT NOT NULL, PRIMARY KEY(date, key));
+CREATE TABLE IF NOT EXISTS notes(
+  key TEXT PRIMARY KEY, verdict TEXT NOT NULL, meaning TEXT NOT NULL, why TEXT NOT NULL, steps TEXT NOT NULL, minutes INTEGER,
+  show_on TEXT, basis TEXT NOT NULL, by TEXT NOT NULL, at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS reports(date TEXT PRIMARY KEY, data TEXT NOT NULL, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS audit(
   id INTEGER PRIMARY KEY, at TEXT NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL,
@@ -127,7 +131,16 @@ export class Db {
 export interface Layout { screen: { id: string; w: number; h: number | null }[]; nav: string[]; small?: { id: string; w: number; h: number | null; at: number; lent?: { id: string; w: number } }[] }
 export interface Settings {
   myNames: string[]; autoCreateConfidence: number; reportHour: number; replyHours: number;
-  dayFirst: boolean; model: string; useAi: boolean; gmailQuery: string;
+  dayFirst: boolean; useAi: boolean;
+  /** Which company's AI to use. `model` is Claude's; the others are in `models`. */
+  provider: ProviderId; model: string; models: Partial<Record<ProviderId, string>>;
+  /** Lets AI apps on this computer read OpsPilot. */
+  mcpOn: boolean;
+  /** The agent sorts and explains in the background. */
+  agentOn: boolean;
+  /** `day` holds the working hours the planner fills. `speak` reads answers aloud, and `voiceLang` is the language spoken to it. */
+  day: { start: string; end: string; lunch: string };
+  speak: boolean; voiceLang: 'english' | 'hindi' | 'marathi'; gmailQuery: string;
   whatsappChats: string[]; whatsappAcceptedRisk: boolean;
   layout: Layout | null;
   /** Business days before chasing something that is waiting, by priority. */
@@ -137,7 +150,7 @@ export interface Settings {
 }
 export const DEFAULT_SETTINGS: Settings = {
   myNames: [], autoCreateConfidence: 0.6, reportHour: 8, replyHours: 4, dayFirst: true,
-  model: 'claude-opus-5-6', useAi: true,
+  useAi: true, provider: 'claude', model: PROVIDERS.claude.model, models: {}, mcpOn: false, agentOn: true, day: { start: '10:00', end: '19:00', lunch: '13:00' }, speak: true, voiceLang: 'english',
   gmailQuery: 'newer_than:14d -category:promotions -category:social',
   whatsappChats: [], whatsappAcceptedRisk: false, layout: null,
   followUpDays: { urgent: 1, high: 1, normal: 2, low: 5 }, soonDays: 2,

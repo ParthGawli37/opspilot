@@ -34,6 +34,7 @@ VIAddVersionKey "LegalCopyright" " "
 ; Removes only what this installer put there.
 !macro RemoveFiles
   RMDir /r "$INSTDIR\server"
+  RMDir /r "$INSTDIR\dist"
   RMDir /r "$INSTDIR\web"
   RMDir /r "$INSTDIR\windows"
   RMDir /r "$INSTDIR\node_modules"

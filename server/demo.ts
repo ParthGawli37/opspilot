@@ -1,3 +1,4 @@
+import { sortByRules } from './notes.ts';
 import type { App } from './api.ts';
 import { SMS_ONBOARDING, saveReport } from './api.ts';
 import { setState } from './db.ts';
@@ -66,5 +67,5 @@ export async function seedDemo(a: App): Promise<void> {
   } finally { setClock(() => new Date()); }
   db.run("UPDATE milestones SET status='Waiting' WHERE title IN ('DLT registration','API activation')");
   db.run("UPDATE milestones SET status='In progress' WHERE title IN ('Sender ID','Template approval')");
-  tick(db); await saveReport(a);
+  tick(db); sortByRules(db); await saveReport(a);
 }

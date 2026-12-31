@@ -257,7 +257,7 @@ test('the assistant answers the questions in the brief without a key', async () 
   assert.match(await q('What approvals are still outstanding?'), /1 approval is outstanding/);
   assert.match(await q('What happened in the WhatsApp group today?'), /3 messages today/);
   assert.match(await q('Which tasks are overdue?'), /Nothing is overdue/);
-  assert.match(await q('Research the solution to this technical blocker'), /needs a Claude API key/);
+  assert.match(await q('Research the solution to this technical blocker'), /needs a Claude or ChatGPT API key/);
   assert.match((await ask(a.db, a.ai, 'Draft a follow-up for Textline')).draft!.body, /Hi Leo/);
   clock = at('2027-01-12T10:00:00');
   assert.match(await q("Which vendors haven't responded?"), /Textline: last reply 6 days ago/);

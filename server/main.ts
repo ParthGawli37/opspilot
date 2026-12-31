@@ -8,6 +8,9 @@ import { createApp } from './app.ts';
 import { getSettings } from './db.ts';
 import { seedDemo } from './demo.ts';
 import { tick } from './engine.ts';
+import { sortWork } from './agent.ts';
+import { sortByRules } from './notes.ts';
+import { remindPlan } from './plan.ts';
 import { readNewMessages } from './reader.ts';
 import { now, today } from './time.ts';
 import { remind } from './todo.ts';
@@ -46,7 +49,7 @@ const timer = setInterval(async () => {
   if (busy.has('core')) return;
   busy.add('core');
   try {
-    await readNewMessages(a.db, a.ai); tick(a.db); remind(a.db);
+    await readNewMessages(a.db, a.ai); tick(a.db); a.db.tx(() => sortByRules(a.db)); remind(a.db); remindPlan(a.db); void sortWork(a.db, a.ai);
     if (now().getHours() >= getSettings(a.db).reportHour && !a.db.get('SELECT 1 FROM reports WHERE date=?', today())) await saveReport(a);
   } catch (e) { console.error(e); } finally { busy.delete('core'); }
 }, 15_000);

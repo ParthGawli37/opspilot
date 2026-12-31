@@ -10,7 +10,7 @@ export async function call<T = unknown>(path: string, method = 'GET', body?: unk
   if (!res.ok) throw new Error(data.error ?? 'That did not work.');
   return data as T;
 }
-export interface Meta { demo: boolean; layout: Layout | null; accounts: Account[]; tray: boolean; due: { id: number; title: string }[]; me: string | null; ai: boolean; readerError: string | null; reviewCount: number; unread: number; projects: { id: number; name: string }[]; vendors: { id: number; name: string }[]; people: string[] }
+export interface Meta { demo: boolean; layout: Layout | null; accounts: Account[]; tray: boolean; due: { id: number; title: string }[]; me: string | null; ai: boolean; aiName: string; aiSearch: boolean; speak: boolean; voiceLang: string; readerError: string | null; reviewCount: number; unread: number; projects: { id: number; name: string }[]; vendors: { id: number; name: string }[]; people: string[] }
 export interface Ui { meta: Meta; version: number; refresh(): void; toast(s: string): void; openTask(id: number): void; openMessage(id: number): void; go(p: string): void }
 export const UiContext = createContext<Ui>(null as unknown as Ui);
 export const useUi = () => useContext(UiContext);

@@ -35,9 +35,40 @@ Everything is on the **Connections** page. Do these in order:
 
 ## Without an AI key
 
-OpsPilot needs no AI key and starts without one. Its built-in reader runs on your computer, costs nothing and recognises common phrasing in English and in Hindi written with English letters. It will miss unusual wording, and it does not read Hindi script, summarise long threads or search the web.
+OpsPilot needs no AI key and starts without one. The day plan, reminders, to-do list and speech all work, and the agent answers simple questions such as "What should I do first?". Its built-in reader runs on your computer, costs nothing and recognises common phrasing in English and in Hindi written with English letters. It will miss unusual wording, and it does not read Hindi script, summarise long threads or search the web.
 
-You can add a Claude API key later, at the bottom of the Connections page. Message text is then sent to Anthropic and billed to your API account. The default model, `claude-opus-5-6`, requires 30-day data retention.
+## Give the agent an AI
+
+On the **Connections** page, under **AI for the agent**, choose a service, paste your own key and press **Save and test**. The key is stored encrypted on your computer.
+
+| Service | Good to know |
+|---|---|
+| NVIDIA NIM | Free to try for development, with limits on how often you can ask. No web research. |
+| Claude | Can also research the web. The default model needs 30-day data retention. A Claude subscription does not include API use. |
+| ChatGPT (OpenAI) | Can also research the web. A ChatGPT subscription does not include API use. |
+| Gemini | On the free tier, Google may use what you send to improve its products, and people may read it. |
+
+The messages it reads are sent to the service you chose, and to no other. With no key, nothing is sent.
+
+## The agent and your day
+
+- It works in the background. It reads new messages, explains each task in plain words, breaks it into steps, estimates the time, prepares follow-up messages and sets aside what can wait. You can bring anything back.
+- **Your day** puts the work in time slots around meetings mentioned in your messages, lunch and breaks, and shows when you are free. It changes by itself when a reply comes in or you finish something. **Change my hours** sets your start, lunch and finish.
+- Type to the agent, or press **Talk to the agent** and speak. It answers on the page and aloud. It understands English, Hindi and Marathi speech; accuracy varies.
+- Finishing, cancelling or changing a task needs your click or your "yes". It cannot send anything to anyone.
+
+The first time you speak, OpsPilot downloads a speech model of about 80 MB from Hugging Face. After that, speech is turned into text on your computer and recordings are not saved or sent. The text of what you said goes to the AI service you chose, like anything you type.
+
+## Use OpsPilot inside Claude, ChatGPT or Gemini
+
+Turn on **Use OpsPilot in other assistants** on the Connections page. It shows the steps and the exact command for each app:
+
+- **Claude Desktop:** download the OpsPilot extension there and open it.
+- **Claude Code, the ChatGPT desktop app, Codex and Gemini CLI:** add the address `http://127.0.0.1:4317/mcp`.
+
+The connector can only read. It cannot change a task or send a message. What the assistant looks up is sent to the company behind it. While it is on, other programs on this computer can read your OpsPilot data the same way. OpsPilot has to be running.
+
+The ChatGPT and Gemini websites cannot reach it, because it is only available on your own computer.
 
 ## Arrange the screen
 
@@ -90,14 +121,19 @@ On Windows, `OpsPilot.cmd` does this and starts the tray icon.
 | Part | Where |
 |---|---|
 | Rules: deadlines, duplicates, follow-ups, dependencies, reviews | `server/engine.ts`, `server/time.ts` |
-| Reading messages with Claude | `server/ai.ts`, `server/reader.ts` |
-| Reading messages without Claude | `server/extract-rules.ts` |
+| Reading messages with AI | `server/ai.ts`, `server/reader.ts` |
+| Reading messages without AI | `server/extract-rules.ts` |
 | Ranking, vendor status, project health, reports | `server/views.ts` |
 | Questions, drafts, research | `server/assistant.ts` |
+| AI services | `server/providers.ts` |
+| Agent and what it sets aside | `server/agent.ts`, `server/notes.ts` |
+| Day plan | `server/plan.ts` |
+| Speech | `server/voice.ts`, `web/voice.ts`, `web/voice-worker.ts` |
+| Connector for other assistants | `server/mcp.ts`, `server/tools.ts`, `server/lookups.ts`, `server/mcp-stdio.ts` |
 | Sources | `server/connectors/` |
 | Database | `server/db.ts` (SQLite, built into Node) |
 | Screens | `web/` (React) |
 | Windows tray | `windows/tray.ps1` |
-| Windows installer | `windows/package.mjs`, `windows/installer.nsi`. Publishing a release with a new tag, such as `v0.1.0`, tests the installer and attaches it. |
+| Windows installer | `windows/package.mjs`, `windows/installer.nsi`. Publishing a release with a new tag, such as `v0.2.0`, tests the installer and attaches it. |
 
 `npm test` runs the tests and `npm run typecheck` checks the types.

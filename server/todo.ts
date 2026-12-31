@@ -3,19 +3,22 @@ import { followUpDate, isOpen, isWaiting, unansweredQuestions, updateTask } from
 import { clip } from './text.ts';
 import { addDays, now, nowIso, today } from './time.ts';
 import type { Task } from './types.ts';
+import { allNotes, isAside, mustShow, taskBasis } from './notes.ts';
 import { openTasks } from './views.ts';
 
-export interface Todo { key: string; kind: 'do' | 'chase' | 'reply' | 'assign'; title: string; why: string; taskId: number | null; messageId: number | null; done: boolean }
+export interface Todo { key: string; kind: 'do' | 'chase' | 'reply' | 'assign'; title: string; why: string; taskId: number | null; messageId: number | null; done: boolean; meaning?: string; step?: string | null; minutes?: number | null }
 const days = (n: number) => `${n} ${n === 1 ? 'day' : 'days'}`;
 
 /** Builds today's list from open work. It is worked out fresh each time, so it is always current. */
 export function todos(db: Db): Todo[] {
   const s = getSettings(db); const me = s.myNames[0] ?? 'You'; const t0 = today(); const soon = addDays(t0, s.soonDays);
   const out: (Todo & { rank: number })[] = [];
+  const notes = allNotes(db);
   for (const t of openTasks(db)) {
-    const left = t.daysToDeadline;
+    const left = t.daysToDeadline; const note = notes.get(`task:${t.id}`);
+    if (isAside(note, taskBasis(t)) && (note!.by === 'You' || !mustShow(t, s.soonDays))) continue;
     const why = left !== null && left < 0 ? `${days(-left)} late` : left === 0 ? 'Due today' : left !== null && left <= s.soonDays ? `Due in ${days(left)}` : '';
-    const base = { taskId: t.id, messageId: null, done: false, rank: (left ?? 30) - (t.priority === 'urgent' ? 20 : t.priority === 'high' ? 5 : 0) };
+    const base = { taskId: t.id, messageId: null, done: false, meaning: note?.meaning, step: note?.steps.find((x) => !x.done)?.text ?? null, minutes: note?.minutes, rank: (note?.by === 'ai' && note.verdict === 'today' ? -40 : 0) + Math.max(-20, left ?? 30) - (t.priority === 'urgent' ? 20 : t.priority === 'high' ? 5 : 0) };
     const chaseNow = !!t.next_follow_up && t.next_follow_up <= t0;
     if ((isWaiting(t.status) || t.status === 'Blocked') && t.owner !== me) {
       if (t.status === 'Blocked' && t.dependsOn.some((d) => !d.done)) continue; // Chasing the work it waits on is the useful step.
@@ -58,13 +61,15 @@ export interface Reminder { id: number; key: string; title: string; due_at: stri
 /** Keeps reminders in step with the work: adds new ones, and clears those whose reason has gone. */
 export function remind(db: Db): void {
   const s = getSettings(db); const t0 = today(); const at = nowIso(); const want = new Map<string, Omit<Reminder, 'id' | 'key' | 'due_at'>>();
+  const notes = allNotes(db);
   for (const t of openTasks(db)) {
+    const n = notes.get(`task:${t.id}`); if (isAside(n, taskBasis(t)) && (n!.by === 'You' || !mustShow(t, s.soonDays))) continue;
     const left = t.daysToDeadline; const who = t.owner ? ` (${t.owner})` : '';
     if (left !== null && left <= s.soonDays) want.set(`due:${t.id}:${t.deadline}:${left < 0 ? 'late' : left === 0 ? 'today' : 'soon'}`, { title: `${left < 0 ? 'Overdue' : left === 0 ? 'Due today' : `Due in ${days(left)}`}: ${t.title}${who}`, task_id: t.id, message_id: null });
     else if (t.next_follow_up && t.next_follow_up <= t0 && !(t.status === 'Blocked' && t.dependsOn.some((d) => !d.done))) want.set(`follow:${t.id}:${t.next_follow_up}`, { title: `Time to follow up: ${t.title}${who}`, task_id: t.id, message_id: null });
   }
   for (const q of unansweredQuestions(db)) want.set(`question:${q.id}`, { title: `${q.sender} is waiting for a reply: ${clip(q.quote, 100)}`, task_id: null, message_id: q.message_id });
-  for (const r of db.all<{ id: number; key: string }>("SELECT id,key FROM reminders WHERE state='open' AND key NOT LIKE 'mine:%'")) if (!want.has(r.key)) db.update('reminders', r.id, { state: 'cleared' });
+  for (const r of db.all<{ id: number; key: string }>("SELECT id,key FROM reminders WHERE state='open' AND key NOT LIKE 'mine:%' AND key NOT LIKE 'plan:%' AND key NOT LIKE 'event:%'")) if (!want.has(r.key)) db.update('reminders', r.id, { state: 'cleared' });
   for (const [key, r] of want) db.run(`INSERT INTO reminders(key,title,task_id,message_id,due_at,state) VALUES(?,?,?,?,?,'open')
     ON CONFLICT(key) DO UPDATE SET title=excluded.title, state=CASE WHEN state='cleared' THEN 'open' ELSE state END`, key, r.title, r.task_id, r.message_id, at);
 }

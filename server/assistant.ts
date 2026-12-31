@@ -1,6 +1,7 @@
 import type { Ai } from './ai.ts';
 import { type Db, getSettings } from './db.ts';
 import { unansweredQuestions, vendorNames } from './engine.ts';
+import { planText } from './plan.ts';
 import { clip, mentions, samePerson, tokens } from './text.ts';
 import { longDate, now, nowIso } from './time.ts';
 import type { TaskView, Vendor } from './types.ts';
@@ -23,9 +24,10 @@ function tasksFor(db: Db, q: string): { name: string; tasks: TaskView[] } | null
   return vendor ? { name: vendor.name, tasks: open.filter((t) => t.vendor_id === vendor.id) } : null;
 }
 
-/** Answers from the database alone. Used without an API key, and to choose what Claude gets to see. */
+/** Answers from the database alone. Used without an API key, and to choose what the AI gets to see. */
 function lookUp(db: Db, q: string): Reply {
   const say = (text: string, tasks: TaskView[] = [], messageIds: number[] = []): Reply => ({ text, taskIds: tasks.map((t) => t.id), messageIds, by: 'rules' });
+  if (/\b(my (day|plan|schedule)|day plan|plan (for )?(today|tomorrow)|schedule)\b/i.test(q)) return say(planText(db));
   const open = openTasks(db); const about = tasksFor(db, q);
   if (/what happened|happened in|summar|today in|new in/i.test(q)) {
     const convs = db.all<{ id: number; name: string; connector: string }>('SELECT id,name,connector FROM conversations');
@@ -92,7 +94,7 @@ export async function ask(db: Db, ai: Ai, question: string): Promise<Reply> {
     const known = (table: string, ids: number[]) => [...new Set(ids)].filter((id) => db.get(`SELECT 1 FROM ${table} WHERE id=?`, id));
     return { text: a.answer, taskIds: known('tasks', a.taskIds), messageIds: known('messages', a.messageIds), by: 'ai' };
   } catch (e) {
-    return { ...base, text: `${base.text}\n\nClaude could not be reached, so this comes from the task list only. (${e instanceof Error ? e.message : e})` };
+    return { ...base, text: `${base.text}\n\n${ai.provider.label} could not answer, so this comes from the task list only. (${e instanceof Error ? e.message : e})` };
   }
 }
 
@@ -121,7 +123,7 @@ export async function makeDraft(db: Db, ai: Ai, taskId: number, tone: 'friendly'
 }
 
 export async function research(db: Db, ai: Ai, question: string, taskId: number | null): Promise<Reply> {
-  if (!ai.ready) return { text: 'Research needs a Claude API key. Add one in Connections.', taskIds: taskId ? [taskId] : [], messageIds: [], by: 'rules' };
+  if (!ai.ready || !ai.provider.search) return { text: ai.ready ? `Research needs web search, which works with Claude or ChatGPT. You are using ${ai.provider.label}. You can switch in Connections.` : 'Research needs a Claude or ChatGPT API key. Add one in Connections.', taskIds: taskId ? [taskId] : [], messageIds: [], by: 'rules' };
   const r = await ai.research(question);
   db.insert('research', { task_id: taskId, question, answer: r.answer, sources: JSON.stringify(r.sources), created_at: nowIso() });
   db.audit('You', 'asked for research', taskId ? 'task' : null, taskId, clip(question, 160));

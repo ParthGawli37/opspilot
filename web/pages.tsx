@@ -1,12 +1,13 @@
-import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react';
+import { type FormEvent, type ReactNode, useEffect, useState } from 'react';
 import { ITEM_TYPES, MILESTONE_STATUSES, TASK_STATUSES, type TaskView } from '../server/types.ts';
 import type { blockerBoard, buildReport, dashboard, proposals, VendorView } from '../server/views.ts';
 import type { accountView } from '../server/accounts.ts';
+import type { DayPlan } from '../server/plan.ts';
 import type { reminders, Todo } from '../server/todo.ts';
-import type { Reply } from '../server/assistant.ts';
+import { Focus } from './agent.tsx';
 import { call, copy, day, DraftBox, due, Empty, Load, plural, Status, Sure, tone, TYPE_LABEL, useAct, useData, useUi, when } from './lib.tsx';
 
-type Dash = ReturnType<typeof dashboard> & { todos: Todo[]; reminders: ReturnType<typeof reminders> };
+type Dash = ReturnType<typeof dashboard> & { todos: Todo[]; plan: DayPlan; reminders: ReturnType<typeof reminders> };
 function Needs({ d }: { d: Dash }) {
   const { openTask, go, meta } = useUi(); const [more, setMore] = useState(false); const n = d.attention.length;
   const recs = new Map(d.recommendations.byAi ? d.recommendations.items.map((r) => [r.taskId, r]) : []);
@@ -29,13 +30,26 @@ function Code({ d }: { d: Dash }) {
   return <div className="sheet list">{d.code.map((u) => <button className="item" key={u.id} onClick={() => openMessage(u.id)}><h3>{u.body}</h3><div className="meta"><span>{u.sender} in {u.repo}</span><span>{when(u.sent_at)}</span></div></button>)}{!d.code.length && <Empty>No commits, pull requests or failed builds in the last three days.</Empty>}</div>;
 }
 function Todos({ d }: { d: Dash }) {
-  const { openTask, openMessage, meta } = useUi(); const { act, busy } = useAct(); const [text, setText] = useState(''); const done = d.todos.filter((t) => t.done).length;
+  const { openTask, openMessage, meta } = useUi(); const { act, busy } = useAct(); const [text, setText] = useState(''); const [all, setAll] = useState(false); const done = d.todos.filter((t) => t.done).length; const show = all ? d.todos : [...d.todos.filter((t) => !t.done).slice(0, 10), ...d.todos.filter((t) => t.done).slice(0, 5)];
   const said = { do: 'Marked as done', chase: 'Noted. The next follow-up date is set.', reply: 'Marked as answered', assign: '' };
-  return <div className="sheet"><div className="list">{d.todos.map((t) => <div className={`todo${t.done ? ' done' : ''}`} key={t.key}>
+  return <div className="sheet"><div className="list">{show.map((t) => <div className={`todo${t.done ? ' done' : ''}`} key={t.key}>
     {t.kind === 'assign' ? <span className="dot" aria-hidden="true" /> : <input type="checkbox" checked={t.done} disabled={busy} aria-label={t.title} onChange={(e) => act(() => call('/todos', 'POST', { key: t.key, done: e.target.checked }), e.target.checked ? said[t.kind] : 'Back on the list')} />}
-    <button className="link plain" onClick={() => (t.taskId ? openTask(t.taskId) : t.messageId && openMessage(t.messageId))}>{t.title}</button><span className={`small ${t.why.includes('late') ? 'late-text' : 'sub'}`}>{t.why}</span></div>)}
+    <div><button className="link plain" onClick={() => (t.taskId ? openTask(t.taskId) : t.messageId && openMessage(t.messageId))}>{t.title}</button>{t.meaning && !t.done && <p className="small sub">{t.meaning}</p>}</div><span className={`small ${t.why.includes('late') ? 'late-text' : 'sub'}`}>{t.why}</span></div>)}
+    {(all || show.length < d.todos.length) && <div className="pad"><button className="link" onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${d.todos.length}`}</button></div>}
     {!d.todos.length && <Empty>Your list is clear. It fills itself from deadlines, follow-ups and unanswered questions.</Empty>}</div>
     <form className="row pad" onSubmit={(e) => { e.preventDefault(); void act(() => call('/tasks', 'POST', { title: text, owner: meta.me ?? 'You', deadline: d.today, status: 'Pending' }), 'Added for today').then((r) => r && setText('')); }}><input style={{ flex: 1 }} value={text} onChange={(e) => setText(e.target.value)} placeholder="Add something for today" aria-label="Add something for today" /><button className="btn" disabled={!text.trim()}>Add</button>{done > 0 && <span className="small sub">{done} done today</span>}</form></div>;
+}
+const clock = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+/** The day in time slots. It is rebuilt from the latest replies every time the page updates. */
+function Plan({ p }: { p: DayPlan }) {
+  const { openTask, openMessage, meta } = useUi(); const { act, busy } = useAct(); const [edit, setEdit] = useState(false); const t = Date.now(); const conn = useData<{ settings: { day: { start: string; end: string; lunch: string } } }>(edit ? '/connections' : null);
+  const tick = (x: Todo) => act(() => call('/todos', 'POST', { key: x.key, done: true }), 'Done. The rest of the day moved up.');
+  const line = (x: Todo) => <div className="row slotline" key={x.key}>{x.kind === 'assign' ? <span className="dot" aria-hidden="true" /> : <input type="checkbox" checked={false} disabled={busy} aria-label={x.title} onChange={() => tick(x)} />}<button className="link plain" onClick={() => (x.taskId ? openTask(x.taskId) : x.messageId && openMessage(x.messageId))}>{x.title}</button></div>;
+  return <div className="sheet"><p className="pad" style={{ paddingBottom: 6 }}><b>{p.freeFrom ? `Free from ${clock(p.freeFrom)}` : p.slots.some((s) => s.kind !== 'break') ? 'A full day' : 'Your day is free'}</b> <span className="sub">{day(p.date)}{p.focusMinutes ? `, ${p.focusMinutes < 60 ? plural(p.focusMinutes, 'minute') : `${Math.round(p.focusMinutes / 30) / 2} hours`} of work` : ''}{p.moved > 0 ? `. ${p.moved} left for another day` : ''}</span></p>
+    <ol className="dayplan">{p.slots.map((s, i) => <li key={i} className={`${s.kind}${t >= Date.parse(s.from) && t < Date.parse(s.to) ? ' now' : ''}`}><time>{clock(s.from)}</time><div>
+      {s.kind === 'messages' && s.items.length > 1 ? <><p className="small sub">Messages and quick decisions</p>{s.items.map(line)}</> : s.items.length ? line(s.items[0]) : s.messageId ? <button className="link plain" onClick={() => openMessage(s.messageId!)}>{s.title}</button> : <span className={s.kind === 'break' ? 'sub' : ''}>{s.title}</span>}
+      {s.note && <p className="small sub">{s.note}{s.key?.startsWith('event:') && <> <button className="link" onClick={() => act(() => call('/plan/remove', 'POST', { key: s.key }), 'Taken off the plan')}>Not for me</button></>}</p>}</div></li>)}</ol>
+    <div className="pad small" style={{ paddingTop: 4 }}>{!edit ? <span className="sub">Changes by itself as replies come in. <button className="link" onClick={() => setEdit(true)}>Change my hours</button></span> : conn.data && <form className="row" onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget); void act(() => call('/settings', 'PATCH', { day: { start: f.get('start'), end: f.get('end'), lunch: f.get('lunch') } }), 'Your day is planned again').then((r) => r && setEdit(false)); }}>{(['start', 'lunch', 'end'] as const).map((k) => <label className="field" key={k}>{k === 'start' ? 'Start' : k === 'end' ? 'Finish' : 'Lunch'}<input type="time" name={k} defaultValue={conn.data!.settings.day[k]} required /></label>)}<button className="btn">Save</button></form>}</div>{meta.unread > 0 && <p className="pad small sub">Reading {plural(meta.unread, 'new message')}.</p>}</div>;
 }
 function Reminders({ d }: { d: Dash }) {
   const { openTask, openMessage, refresh, meta } = useUi(); const { act } = useAct(); const [f, setF] = useState({ title: '', at: '' }); const r = d.reminders;
@@ -62,8 +76,10 @@ export function AccountPanel({ id }: { id: string }) {
 }
 /** Panels made from the dashboard data. They start on the dashboard, and any of them can live in the navigation bar instead. */
 export const PANELS: Record<string, { label: string; w?: number; bar?: boolean; show(d: Dash): ReactNode }> = {
-  todo: { label: 'To-do list', w: 7, show: (d) => <Todos d={d} /> },
-  reminders: { label: 'Reminders', w: 5, show: (d) => <Reminders d={d} /> },
+  focus: { label: 'What to do first', w: 12, show: (d) => <Focus todos={d.todos} /> },
+  plan: { label: 'Your day', show: (d) => <Plan p={d.plan} /> },
+  todo: { label: 'To-do list', show: (d) => <Todos d={d} /> },
+  reminders: { label: 'Reminders', show: (d) => <Reminders d={d} /> },
   needs: { label: 'Priorities', w: 12, bar: true, show: (d) => <Needs d={d} /> },
   holding: { label: 'Who is holding what', w: 12, show: (d) => <div className="tight"><p className="small sub">A longer line has been waiting longer.</p><div className="courts"><Court name="On you" list={d.you} /><Court name="On vendors" list={d.vendor} /><Court name="On your team" list={d.team} /></div></div> },
   upcoming: { label: 'Coming up this week', show: (d) => <div className="sheet list">{d.upcoming.map((t) => <Item key={t.id} t={t} plain />)}{!d.upcoming.length && <Empty>No deadlines in the next seven days.</Empty>}</div> },
@@ -79,9 +95,9 @@ export function PanelPage({ id }: { id: string }) {
   const q = useData<Dash>('/dashboard'); return <div className="stack"><h1>{PANELS[id].label}</h1><Load q={q}>{(d) => PANELS[id].show(d)}</Load></div>;
 }
 export function Today({ children }: { children(d: Dash): ReactNode }) {
-  const q = useData<Dash>('/dashboard'); const { go } = useUi();
-  return <Load q={q}>{(d) => <div className="stack"><div className="tight"><h1>{(() => { const n = d.todos.filter((t) => !t.done).length; return n ? `${plural(n, 'thing')} to do today` : 'Nothing to do right now'; })()}</h1>
-    <p className="sub">{day(d.today)}. {d.reviewCount ? <><button className="link" onClick={() => go('review')}>{plural(d.reviewCount, 'suggestion')} to review</button> before anything is marked done.</> : 'No suggestions waiting for review.'}</p></div>{children(d)}</div>}</Load>;
+  const q = useData<Dash>('/dashboard'); const { go, meta } = useUi();
+  return <Load q={q}>{(d) => <div className="stack"><div className="tight"><h1>{(() => { const n = d.todos.filter((t) => !t.done).length; return !n ? 'Nothing to do right now' : n <= 3 ? `${plural(n, 'thing')} to do today` : `Start with 3 things. ${n - 3} more can follow.`; })()}</h1>
+    <p className="sub">{day(d.today)}. {meta.reviewCount ? <><button className="link" onClick={() => go('review')}>{plural(meta.reviewCount, 'suggestion')} to review</button> before anything is marked done.</> : 'No suggestions waiting for review.'}</p></div>{children(d)}</div>}</Load>;
 }
 export type { Dash };
 function Item({ t, plain }: { t: TaskView; plain?: boolean }) {
@@ -99,12 +115,18 @@ export function Review() {
   const q = useData<ReturnType<typeof proposals>>('/review'); const { act, busy } = useAct(); const { openTask, openMessage } = useUi();
   const yes: Record<string, string> = { create: 'Add task', complete: 'Mark as done', approve: 'Mark as approved', deadline: 'Move deadline', unblock: 'Resume work' };
   const decide = (id: number, accept: boolean) => act(() => call(`/review/${id}`, 'POST', { accept }), accept ? 'Done' : 'Dismissed');
-  return <div className="stack"><div className="tight"><h1>Review</h1><p className="sub">OpsPilot never finishes, approves or reschedules work by itself. Check the words it is relying on, then decide.</p></div>
-    <Load q={q}>{(list) => <div className="sheet list">{list.map((p) => <div className="pad tight" key={p.id}><h3>{p.title}</h3>
-      {p.quote && <p className="quote">{p.quote}</p>}
+  const many = (ids: number[], accept: boolean) => act(() => call<{ done: number }>('/review', 'POST', { ids, accept }), (r) => `${plural(r.done, 'suggestion')} ${accept ? 'accepted' : 'cleared'}`);
+  type P = ReturnType<typeof proposals>[number] & { advice: { verdict: string; meaning: string; why: string } | null };
+  const card = (p: P) => <div className="sheet pad tight" key={p.id}><h3>{p.title}</h3>{p.advice?.meaning && <p className="sub">{p.advice.meaning}</p>}
+      {p.quote && <p className="quote">{p.quote}</p>}{p.advice?.why && <p className="small">{p.advice.why}</p>}
       <div className="row small"><span className="sub">{p.sender ? `${p.sender} in ${p.conversation}, ${when(p.sent_at!)}` : 'Everything it was waiting for is done.'}</span><Sure n={p.confidence} />{p.message_id && <button className="link" onClick={() => openMessage(p.message_id!)}>Show in conversation</button>}{p.task_id && <button className="link" onClick={() => openTask(p.task_id!)}>Open task</button>}</div>
-      <div className="row"><button className="btn main-btn" disabled={busy} onClick={() => decide(p.id, true)}>{yes[p.kind]}</button><button className="btn" disabled={busy} onClick={() => decide(p.id, false)}>Dismiss</button></div></div>)}
-      {!list.length && <Empty>Nothing to review. Suggestions appear here when a message says something is finished, approved or moved.</Empty>}</div>}</Load></div>;
+      <div className="row end"><button className="btn main-btn" disabled={busy} onClick={() => decide(p.id, true)}>{yes[p.kind]}</button><button className="btn" disabled={busy} onClick={() => decide(p.id, false)}>Dismiss</button></div></div>;
+  return <div className="stack"><div className="tight"><h1>Review</h1><p className="sub">OpsPilot never finishes, approves or reschedules work by itself. Check the words it is relying on, then decide.</p></div>
+    <Load q={q}>{(all) => { const list = all as P[]; const of = (v: string) => list.filter((p) => p.advice?.verdict === v); const good = of('accept'), junk = of('ignore'), ask = list.filter((p) => !good.includes(p) && !junk.includes(p));
+      return <>{junk.length > 0 && <section className="sheet pad tight"><div className="head"><div><h2>{plural(junk.length, 'suggestion')} you can probably clear</h2><p className="small sub">Old messages, announcements and small talk. Clearing them changes no tasks.</p></div><button className="btn main-btn" disabled={busy} onClick={() => many(junk.map((p) => p.id), false)}>{junk.length === 1 ? 'Clear it' : `Clear all ${junk.length}`}</button></div><details><summary className="small">Look through them first</summary><div className="tiles" style={{ marginTop: 12 }}>{junk.map(card)}</div></details></section>}
+        {good.length > 0 && <section className="tight"><div className="head"><div><h2>{plural(good.length, 'suggestion')} that {good.length === 1 ? 'looks' : 'look'} right</h2><p className="small sub">The message says so plainly. Read the quotes, then accept them together.</p></div><button className="btn main-btn" disabled={busy} onClick={() => many(good.map((p) => p.id), true)}>{good.length === 1 ? 'Accept it' : `Accept all ${good.length}`}</button></div><div className="tiles">{good.map(card)}</div></section>}
+        {ask.length > 0 && <section className="tight">{(junk.length > 0 || good.length > 0) && <h2>{plural(ask.length, 'suggestion')} for you to decide</h2>}<div className="tiles">{ask.map(card)}</div></section>}
+        {!list.length && <div className="sheet"><Empty>Nothing to review. Suggestions appear here when a message says something is finished, approved or moved.</Empty></div>}</>; }}</Load></div>;
 }
 
 export function Tasks() {
@@ -196,23 +218,6 @@ export function Messages({ focus }: { focus: number | null }) {
           {m.found.filter((f) => !f.dismissed).map((f) => <div className="found" key={f.id}><select aria-label="What this is" value={f.type} onChange={(e) => act(() => call(`/extractions/${f.id}`, 'PATCH', { type: e.target.value }), 'Corrected')}>{ITEM_TYPES.map((t) => <option key={t} value={t}>{TYPE_LABEL[t]}</option>)}</select>{f.task_id ? <button className="link" onClick={() => openTask(f.task_id!)}>{f.title}</button> : <span>{f.title}</span>}<Sure n={f.confidence} /><button className="link" onClick={() => act(() => call(`/extractions/${f.id}`, 'PATCH', { dismissed: true }), 'Marked as not relevant')}>Not relevant</button></div>)}
           {!m.processed_by && <span className="small sub">Not read yet</span>}</div>)}</div></div>}</Load>}</div></div>
       : <div className="sheet"><Empty>No messages yet. <button className="link" onClick={() => go('connections')}>Connect a source or import a chat</button></Empty></div>}</Load></div>;
-}
-
-const EXAMPLES = ['What needs my attention today?', "Which vendors haven't responded?", 'What approvals are still outstanding?', 'What happened in WhatsApp today?', 'Which tasks are overdue?'];
-export function Ask() {
-  const [log, setLog] = useState<{ q: string; a: Reply | null; error?: string }[]>([]); const [text, setText] = useState(''); const { openMessage, openTask, meta } = useUi(); const tasks = useData<TaskView[]>('/tasks'); const end = useRef<HTMLDivElement>(null);
-  const send = async (q: string) => {
-    if (q.trim().length < 2) return; setText(''); const i = log.length; setLog((l) => [...l, { q, a: null }]);
-    const put = (x: Partial<{ a: Reply; error: string }>) => setLog((l) => l.map((e, n) => (n === i ? { ...e, ...x } : e)));
-    try { put({ a: await call<Reply>('/ask', 'POST', { question: q }) }); } catch (e) { put({ error: (e as Error).message }); }
-    end.current?.scrollIntoView({ block: 'nearest' });
-  };
-  return <div className="stack"><div className="tight"><h1>Ask</h1><p className="sub">Answers come only from your own messages and tasks.{meta.ai ? '' : ' It understands simple questions like these.'}</p></div>
-    <div className="row">{EXAMPLES.map((e) => <button className="btn" key={e} onClick={() => send(e)}>{e}</button>)}</div>
-    <div className="chat" aria-live="polite">{log.map((x, i) => <div className="tight" key={i}><p className="asked">{x.q}</p>{x.error ? <p className="notice bad">{x.error}</p> : !x.a ? <p className="sub">Looking</p> : <div className="sheet pad tight"><p className="said">{x.a.text}</p>{x.a.draft && <DraftBox d={x.a.draft} />}
-      {x.a.sources?.map((s) => <a className="small" key={s.url} href={/^https?:/.test(s.url) ? s.url : undefined} target="_blank" rel="noreferrer">{s.title}</a>)}
-      {(x.a.taskIds.length > 0 || x.a.messageIds.length > 0) && <div className="row small"><span className="sub">Based on</span>{x.a.taskIds.slice(0, 8).map((t) => <button className="link" key={t} onClick={() => openTask(t)}>{tasks.data?.find((y) => y.id === t)?.title.slice(0, 48) ?? `Task ${t}`}</button>)}{x.a.messageIds.slice(0, 8).map((m, n) => <button className="link" key={m} onClick={() => openMessage(m)}>Message {n + 1}</button>)}</div>}</div>}</div>)}<div ref={end} /></div>
-    <form className="askbar" onSubmit={(e) => { e.preventDefault(); void send(text); }}><input value={text} onChange={(e) => setText(e.target.value)} placeholder="Ask about a person, vendor, blocker or deadline" aria-label="Your question" /><button className="btn main-btn">Ask</button></form></div>;
 }
 
 type Rep = ReturnType<typeof buildReport>;

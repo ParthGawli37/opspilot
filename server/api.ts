@@ -1,5 +1,8 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
+import { createMcpHandler } from '@modelcontextprotocol/server';
+import { readFileSync } from 'node:fs';
+import { Action, agentState, agentView, carryOut, chat, explain } from './agent.ts';
 import type { Ai } from './ai.ts';
 import { ask, makeDraft, research } from './assistant.ts';
 import type { ClickUp } from './connectors/clickup.ts';
@@ -14,8 +17,16 @@ import { readNewMessages, readerState } from './reader.ts';
 import type { Secrets } from './secrets.ts';
 import { samePerson } from './text.ts';
 import { nowIso, today } from './time.ts';
+import { lookUpTool } from './lookups.ts';
+import { mcpServer } from './mcp.ts';
+import { mcpBundle, mcpScript } from './mcp-bundle.ts';
+import { allNotes, laterDate, noteFor, saveNote, taskBasis } from './notes.ts';
+import { PROVIDER_IDS, PROVIDERS, providerOfSecret } from './providers.ts';
+import { TOOL_NAMES, type ToolName } from './tools.ts';
+import { getVoice, voiceFile, voiceStatus } from './voice.ts';
 import { ITEM_TYPES, MILESTONE_STATUSES, PRIORITIES, STORED_STATUSES, TASK_KINDS, type TaskStatus } from './types.ts';
 import { accounts, accountView } from './accounts.ts';
+import { dayPlan } from './plan.ts';
 import { reminders, remind, setTodo, snooze, todos } from './todo.ts';
 import { blockerBoard, buildReport, dashboard, proposals, taskViews, vendorViews } from './views.ts';
 
@@ -36,12 +47,14 @@ const VendorBody = z.object({
   name: text(100).min(1), aliases: text(300), contact_name: text(100).nullable(), email: text(200).nullable(), phone: text(50).nullable(),
   website: text(300).nullable(), notes: text(5000), follow_up_days: z.number().int().min(1).max(60).nullable(),
 }).partial().strict();
+const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use a time like 10:00.');
 const Days = z.number().int().min(1).max(60);
 const SettingsBody = z.object({
   myNames: z.array(text(100).min(1)).max(10), autoCreateConfidence: z.number().min(0).max(1), reportHour: z.number().int().min(0).max(23),
   replyHours: z.number().min(1).max(240), dayFirst: z.boolean(), model: text(80).min(1), useAi: z.boolean(), gmailQuery: text(500),
   whatsappChats: z.array(text(200).min(1)).max(100), whatsappAcceptedRisk: z.boolean(),
   followUpDays: z.object({ urgent: Days, high: Days, normal: Days, low: Days }), soonDays: z.number().int().min(0).max(30),
+  provider: z.enum(PROVIDER_IDS), models: z.partialRecord(z.enum(PROVIDER_IDS), text(120).min(1)), mcpOn: z.boolean(), agentOn: z.boolean(), day: z.object({ start: hhmm, end: hhmm, lunch: hhmm }).refine((d) => d.start < d.end, 'The day has to end after it starts.'), speak: z.boolean(), voiceLang: z.enum(['english', 'hindi', 'marathi']),
   layout: z.object({ screen: z.array(z.object({ id: text(300), w: z.number().int().min(3).max(12), h: z.number().int().min(120).max(3000).nullable() })).max(100), nav: z.array(text(300)).max(100),
     small: z.array(z.object({ id: text(300), w: z.number().int().min(3).max(12), h: z.number().int().min(120).max(3000).nullable(), at: z.number().int().min(0).max(100), lent: z.object({ id: text(300), w: z.number().int().min(3).max(12) }).optional() })).max(100).default([]) }).nullable(),
 }).partial().strict();
@@ -51,6 +64,8 @@ export const SMS_ONBOARDING: [string, string][] = [
   ['Template approval', 'template,templates'], ['API activation', 'api key,api activation,api access,api'], ['SMS credits', 'credits,credit,recharge,balance'], ['Testing', 'testing,test sms,test message'],
 ];
 
+export const VERSION: string = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+
 export function buildApi(a: App): Hono {
   const { db } = a; const app = new Hono();
   const hosts = new Set([`localhost:${a.port}`, `127.0.0.1:${a.port}`]);
@@ -59,20 +74,33 @@ export function buildApi(a: App): Hono {
     if (!hosts.has(c.req.header('host') ?? '')) return c.json({ error: 'Unknown host.' }, 403);
     if (c.req.method !== 'GET') {
       const o = c.req.header('origin');
+      // AI apps on this computer are programs, not web pages, so they send no origin. A web page always does.
+      if (!o && /^\/mcp(\/call)?$/.test(c.req.path) && getSettings(db).mcpOn) return next();
       if (!o || !hosts.has(o.replace(/^http:\/\//, ''))) return c.json({ error: 'Requests must come from the OpsPilot page.' }, 403);
     }
     await next();
-    c.header('X-Frame-Options', 'DENY'); c.header('X-Content-Type-Options', 'nosniff'); c.header('Referrer-Policy', 'no-referrer');
-    c.header('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; frame-ancestors 'none'");
+    c.header('X-Frame-Options', 'DENY'); c.header('Cross-Origin-Opener-Policy', 'same-origin'); c.header('Cross-Origin-Embedder-Policy', 'require-corp'); c.header('X-Content-Type-Options', 'nosniff'); c.header('Referrer-Policy', 'no-referrer');
+    c.header('Content-Security-Policy', "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; frame-ancestors 'none'");
   });
   app.onError((e, c) => c.json({ error: e instanceof z.ZodError ? e.issues.map((i) => `${i.path.join('.') || 'Request'}: ${i.message}`).join(' ') : e.message }, 400));
+
+  const run = async (name: ToolName, args: unknown) => {
+    if (!getSettings(db).mcpOn) throw new Error('Reading from other apps is switched off in OpsPilot, under Connections.');
+    const out = JSON.stringify(lookUpTool(db, name, args ?? {})); db.audit('AI app', 'read your work', null, null, `${name} ${JSON.stringify(args ?? {}).slice(0, 200)}`); return out;
+  };
+  const mcp = createMcpHandler(() => mcpServer(VERSION, run));
+  app.all('/mcp', (c) => (getSettings(db).mcpOn ? mcp.fetch(c.req.raw) : c.json({ error: 'Switched off in OpsPilot, under Connections.' }, 403)));
+  app.post('/mcp/call', async (c) => {
+    if (!c.req.header('content-type')?.startsWith('application/json')) return c.json({ error: 'JSON only.' }, 415);
+    const b = z.object({ name: z.enum(TOOL_NAMES), args: z.unknown() }).parse(await c.req.json()); return c.json({ text: await run(b.name, b.args) });
+  });
 
   const api = new Hono();
   const num = (s: string) => id.parse(Number(s));
   const later = () => void readNewMessages(db, a.ai).catch((e) => { readerState.lastError = String(e); });
   const need = <T>(x: T | undefined, what: string): T => { if (!x) throw new Error(`That ${what} no longer exists.`); return x; };
 
-  api.get('/dashboard', (c) => { remind(db); return c.json({ ...dashboard(db), todos: todos(db), reminders: reminders(db) }); });
+  api.get('/dashboard', (c) => { remind(db); return c.json({ ...dashboard(db), todos: todos(db), reminders: reminders(db), plan: dayPlan(db) }); });
   api.get('/accounts/:id', (c) => c.json(accountView(a, c.req.param('id'))));
   api.post('/todos', async (c) => { const b = z.object({ key: z.string().regex(/^(do|chase|reply|assign):\d+$/), done: z.boolean() }).parse(await c.req.json()); setTodo(db, b.key, b.done); return c.json({ ok: true }); });
   api.post('/reminders', async (c) => {
@@ -80,8 +108,35 @@ export function buildApi(a: App): Hono {
     const n = db.insert('reminders', { key: `mine:${crypto.randomUUID()}`, title: b.title, due_at: b.at, state: 'open' }); db.audit('You', 'set a reminder', 'reminder', n, b.title); return c.json({ id: n });
   });
   api.post('/reminders/:id', async (c) => { snooze(db, num(c.req.param('id')), z.object({ hours: z.number().min(0.25).max(24 * 30).nullable() }).parse(await c.req.json()).hours); return c.json({ ok: true }); });
+  api.get('/agent', (c) => c.json(agentView(db, a.ai)));
+  api.post('/agent', async (c) => {
+    const b = z.object({ messages: z.array(z.object({ role: z.enum(['user', 'agent']), text: text(6000).min(1) })).min(1).max(40), taskId: id.nullable().default(null) }).parse(await c.req.json());
+    return c.json(await chat(db, a.ai, b.messages, b.taskId));
+  });
+  api.post('/agent/do', async (c) => { const r = await carryOut(db, a.ai, Action.parse(await c.req.json())); tick(db); return c.json(r); });
+  api.post('/agent/sort', (c) => { agentState.notBefore = 0; agentState.lastError = null; return c.json({ ok: true }); });
+  api.post('/tasks/:id/explain', async (c) => { await explain(db, a.ai, num(c.req.param('id'))); return c.json({ ok: true }); });
+  api.post('/tasks/:id/steps', async (c) => {
+    const n = num(c.req.param('id')); const b = z.object({ index: z.number().int().min(0), done: z.boolean() }).parse(await c.req.json());
+    const note = noteFor(db, `task:${n}`); if (!note?.steps[b.index]) throw new Error('That step no longer exists.');
+    note.steps[b.index].done = b.done; saveNote(db, note.key, { steps: note.steps }); db.audit('You', b.done ? 'finished a step' : 'reopened a step', 'task', n, note.steps[b.index].text); return c.json({ ok: true });
+  });
+  /** Puts a task aside for some days, or brings it back. The user's choice outranks the agent's. */
+  api.post('/tasks/:id/aside', async (c) => {
+    const n = num(c.req.param('id')); const { days } = z.object({ days: z.number().int().min(0).max(30) }).parse(await c.req.json()); const t = need(taskViews(db, 't.id=?', n)[0], 'task');
+    saveNote(db, `task:${n}`, { verdict: days ? 'later' : 'today', show_on: days ? laterDate(days) : null, why: days ? 'You set this aside.' : 'You brought this back.', basis: taskBasis(t), by: 'You' });
+    db.audit('You', days ? 'set aside' : 'brought back', 'task', n, days ? `for ${days} days` : ''); return c.json({ ok: true });
+  });
+  /** Takes a meeting the planner misread out of the day. */
+  api.post('/plan/remove', async (c) => { const { key } = z.object({ key: z.string().regex(/^event:\d+$/) }).parse(await c.req.json()); saveNote(db, key, { verdict: 'ignore', by: 'You' }); db.audit('You', 'took a meeting off the plan', 'message', Number(key.split(':')[1])); return c.json({ ok: true }); });
+  api.get('/voice', (c) => c.json(voiceStatus(a.dataDir)));
+  api.post('/voice', (c) => { void getVoice(a.dataDir, fetch); return c.json({ ok: true }); });
+  app.get('/voice-model/whisper-base/*', (c) => voiceFile(a.dataDir, c.req.path.slice('/voice-model/whisper-base/'.length)));
+  api.post('/ai/test', async (c) => { const t = Date.now(); await a.ai.test(); return c.json({ name: a.ai.provider.label, seconds: Math.max(1, Math.round((Date.now() - t) / 1000)) }); });
+  api.get('/ai/models', async (c) => c.json(await a.ai.models()));
+  api.get('/mcp-bundle', async (c) => { const f = await mcpBundle(VERSION, a.port); return c.body(new Uint8Array(f), 200, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment; filename="OpsPilot.mcpb"' }); });
   api.get('/meta', (c) => c.json({
-    demo: a.demo, layout: getSettings(db).layout, accounts: accounts(a), tray: process.argv.includes('--tray'), due: reminders(db).due.map((r) => ({ id: r.id, title: r.title })), me: getSettings(db).myNames[0] ?? null, ai: a.ai.ready, readerError: readerState.lastError, reviewCount: proposals(db).length,
+    demo: a.demo, layout: getSettings(db).layout, accounts: accounts(a), tray: process.argv.includes('--tray'), due: reminders(db).due.map((r) => ({ id: r.id, title: r.title })), me: getSettings(db).myNames[0] ?? null, ai: a.ai.ready, aiName: a.ai.provider.label, aiSearch: a.ai.ready && a.ai.provider.search, speak: getSettings(db).speak, voiceLang: getSettings(db).voiceLang, readerError: readerState.lastError, reviewCount: (() => { const n = allNotes(db); return proposals(db).filter((p) => n.get(`proposal:${p.id}`)?.verdict !== 'ignore').length; })(),
     unread: db.get<{ n: number }>('SELECT COUNT(*) n FROM messages WHERE processed_by IS NULL')!.n,
     projects: db.all('SELECT id,name FROM projects ORDER BY name'), vendors: db.all('SELECT id,name FROM vendors ORDER BY name'),
     people: db.all<{ name: string }>('SELECT name FROM people ORDER BY name').map((p) => p.name),
@@ -92,7 +147,7 @@ export function buildApi(a: App): Hono {
   api.get('/tasks/:id', (c) => {
     const t = need(taskViews(db, 't.id=?', num(c.req.param('id')))[0], 'task');
     return c.json({
-      ...t,
+      ...t, note: noteFor(db, `task:${t.id}`) ?? null,
       sources: db.all(`SELECT s.quote,s.confidence,m.id message_id,m.sender,m.sent_at,m.body,c.name conversation,c.connector,c.url FROM task_sources s JOIN messages m ON m.id=s.message_id JOIN conversations c ON c.id=m.conversation_id WHERE s.task_id=? ORDER BY m.sent_at DESC`, t.id),
       blocks: db.all("SELECT t.id,t.title FROM task_dependencies d JOIN tasks t ON t.id=d.task_id WHERE d.depends_on_id=? AND t.status NOT IN ('Completed','Cancelled')", t.id),
       drafts: db.all('SELECT id,recipient,tone,body,method,created_at,copied_at FROM drafts WHERE task_id=? ORDER BY id DESC LIMIT 5', t.id),
@@ -120,7 +175,8 @@ export function buildApi(a: App): Hono {
     return c.json({ ok: true });
   });
 
-  api.get('/review', (c) => c.json(proposals(db).map((p) => ({ ...p, payload: JSON.parse(p.payload) }))));
+  api.get('/review', (c) => { const n = allNotes(db); return c.json(proposals(db).map((p) => { const x = n.get(`proposal:${p.id}`); return { ...p, payload: JSON.parse(p.payload), advice: x ? { verdict: x.verdict, meaning: x.meaning, why: x.why } : null }; })); });
+  api.post('/review', async (c) => { const b = z.object({ ids: z.array(id).min(1).max(500), accept: z.boolean() }).parse(await c.req.json()); let n = 0; for (const x of new Set(b.ids)) if (db.get("SELECT 1 FROM proposals WHERE id=? AND state='open'", x)) { decideProposal(db, x, b.accept); n++; } return c.json({ done: n }); });
   api.post('/review/:id', async (c) => { decideProposal(db, num(c.req.param('id')), z.object({ accept: z.boolean() }).parse(await c.req.json()).accept); return c.json({ ok: true }); });
 
   api.get('/vendors', (c) => c.json(vendorViews(db)));
@@ -205,7 +261,8 @@ export function buildApi(a: App): Hono {
   api.get('/audit', (c) => c.json(db.all('SELECT * FROM audit ORDER BY id DESC LIMIT 300')));
 
   api.get('/connections', (c) => c.json({
-    settings: getSettings(db), hasKey: a.secrets.has('anthropic'), hasGoogleId: a.secrets.has('gmail.clientId'),
+    settings: getSettings(db), ai: { id: a.ai.id, model: a.ai.model, hasKey: a.ai.hasKey, providers: PROVIDER_IDS.map((p) => ({ id: p, ...PROVIDERS[p], hasKey: a.secrets.has(PROVIDERS[p].secret) })) },
+    mcp: { url: `http://127.0.0.1:${a.port}/mcp`, node: process.execPath, script: mcpScript }, hasGoogleId: a.secrets.has('gmail.clientId'),
     redirect: `http://127.0.0.1:${a.port}/oauth/gmail`, accounts: { gmail: a.gmail.accounts(), clickup: a.clickup.accounts(), github: a.github.owners() }, visibleChats: a.whatsapp.visibleChats,
     connectors: a.connectors.map((x) => ({ id: x.id, label: x.label, connected: x.isConnected(), ...x.status() })),
     documents: db.all('SELECT id,name,state,added_at FROM documents ORDER BY id DESC LIMIT 50'),
@@ -213,15 +270,16 @@ export function buildApi(a: App): Hono {
   api.patch('/settings', async (c) => {
     const b = SettingsBody.parse(await c.req.json());
     for (const [k, v] of Object.entries(b)) if (k in DEFAULT_SETTINGS) setState(db, k, v);
+    if (b.provider || b.models || b.model) { agentState.notBefore = 0; agentState.lastError = null; readerState.lastError = null; }
     if (Object.keys(b).some((k) => k !== 'layout')) db.audit('You', 'changed settings', null, null, Object.keys(b).join(', ')); return c.json({ ok: true });
   });
-  const KEYS = { anthropic: 'Claude API key', 'gmail.clientId': 'Google client ID', 'gmail.clientSecret': 'Google client secret'} as const;
+  const KEYS = { anthropic: 'Claude API key', openai: 'OpenAI API key', gemini: 'Gemini API key', nvidia: 'NVIDIA API key', 'gmail.clientId': 'Google client ID', 'gmail.clientSecret': 'Google client secret'} as const;
   api.put('/secrets/:name', async (c) => {
     const n = z.enum(Object.keys(KEYS) as [keyof typeof KEYS]).parse(c.req.param('name')); const { value } = z.object({ value: text(4000).min(5) }).parse(await c.req.json());
-    a.secrets.set(n, value); db.audit('You', 'saved a credential', null, null, KEYS[n]); if (n === 'anthropic') db.run('UPDATE messages SET attempts=0 WHERE processed_by IS NULL'); return c.json({ ok: true });
+    a.secrets.set(n, value); db.audit('You', 'saved a credential', null, null, KEYS[n]); if (providerOfSecret(n)) { agentState.notBefore = 0; agentState.lastError = null; db.run('UPDATE messages SET attempts=0 WHERE processed_by IS NULL'); } return c.json({ ok: true });
   });
   api.delete('/secrets/:name', (c) => {
-    const n = z.enum(['anthropic']).parse(c.req.param('name')); a.secrets.remove(n); db.audit('You', 'removed a credential', null, null, n); return c.json({ ok: true });
+    const n = z.enum(['anthropic', 'openai', 'gemini', 'nvidia']).parse(c.req.param('name')); a.secrets.remove(n); db.audit('You', 'removed a credential', null, null, KEYS[n]); return c.json({ ok: true });
   });
   api.post('/connections/github', async (c) => { const b = z.object({ owner: text(39).min(1), token: text(400).min(10) }).parse(await c.req.json()); a.github.addOwner(b.owner, b.token); return c.json({ ok: true }); });
   api.delete('/connections/github/:owner', (c) => { a.github.removeOwner(c.req.param('owner')); return c.json({ ok: true }); });

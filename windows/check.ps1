@@ -23,9 +23,18 @@ if (@(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Obje
 Start-Process $lnk; Start-Sleep 5
 if (@(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object CommandLine -match 'tray\.ps1').Count -ne 1) { throw 'A second tray icon appeared' }; Say 'opening it twice keeps one icon'
 
+# The connector for Claude Desktop, run the way that app runs it: talking over standard input and output.
+[void](Invoke-RestMethod 'http://127.0.0.1:4317/api/settings' -Method Patch -Headers $h -ContentType 'application/json' -Body '{"mcpOn":true}' -UseBasicParsing)
+$psi = New-Object Diagnostics.ProcessStartInfo "$app\node.exe", "`"$app\dist\opspilot-mcp.mjs`""; $psi.UseShellExecute = $false; $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true
+$mcp = [Diagnostics.Process]::Start($psi)
+foreach ($line in '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"check","version":"1"}}}', '{"jsonrpc":"2.0","method":"notifications/initialized"}', '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_tasks","arguments":{}}}') { $mcp.StandardInput.WriteLine($line) }
+$mcp.StandardInput.Flush(); $answer = ''; foreach ($n in 1..2) { $read = $mcp.StandardOutput.ReadLineAsync(); if ($read.Wait(15000)) { $answer = $read.Result } }
+$mcp.Kill(); if ($answer -notmatch 'Kept after an update') { throw "The connector did not answer: $answer" }; Say 'the connector for other assistants reads the tasks'
+if (-not (Invoke-RestMethod 'http://127.0.0.1:4317/api/dashboard' -UseBasicParsing).plan.slots.Count) { throw 'No day plan' }; Say 'the day is planned'
+
 Run $setup '/S'; if (Meta) { throw 'The old version is still running' }; Say 'an update closes the running version first'
 Start-Process $lnk; Wait-For { Meta } 'it starts again after the update'
 if (-not ((Invoke-RestMethod 'http://127.0.0.1:4317/api/tasks' -UseBasicParsing).title -contains 'Kept after an update')) { throw 'Data was lost' }; Say 'data survives an update'
 
 Start-Process "$app\Uninstall.exe" '/S' -Wait; Wait-For { -not (Test-Path "$app\node.exe") -and -not (Test-Path $lnk) } 'uninstalling removes the program and the shortcut'
-if (Meta) { throw 'Still running after uninstall' }; if (-not (Test-Path "$data\opspilot.db")) { throw 'A silent uninstall deleted the data' }; Say 'a silent uninstall keeps the data'
+if (Test-Path "$app\dist") { throw 'Uninstall left files behind' }; if (Meta) { throw 'Still running after uninstall' }; if (-not (Test-Path "$data\opspilot.db")) { throw 'A silent uninstall deleted the data' }; Say 'a silent uninstall keeps the data'

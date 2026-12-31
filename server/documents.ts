@@ -18,7 +18,7 @@ export async function textOf(name: string, data: Buffer, ai: Ai): Promise<{ text
   if (ext === '.pdf') {
     const { extractText, getDocumentProxy } = await import('unpdf');
     const { text } = await extractText(await getDocumentProxy(new Uint8Array(data)), { mergePages: true });
-    return text.trim() ? { text, state: 'read' } : { text: '', state: 'No text found. It may be a scan; save its pages as images to have Claude read them.' };
+    return text.trim() ? { text, state: 'read' } : { text: '', state: 'No text found. It may be a scan; save its pages as images to have the AI read them.' };
   }
   if (ext === '.docx') return { text: (await (await import('mammoth')).default.extractRawText({ buffer: data })).value, state: 'read' };
   if (ext === '.xlsx') {
@@ -26,7 +26,7 @@ export async function textOf(name: string, data: Buffer, ai: Ai): Promise<{ text
     const sheets = await readXlsx(data);
     return { text: sheets.map((s) => `${s.sheet}\n${s.data.map((r) => r.map((c) => (c instanceof Date ? c.toISOString().slice(0, 10) : c ?? '')).join(' | ')).join('\n')}`).join('\n\n'), state: 'read' };
   }
-  if (ext in IMAGES) return ai.ready ? { text: await ai.readImage(data, IMAGES[ext]), state: 'read' } : { text: '', state: 'Saved. Images need a Claude API key to be read.' };
+  if (ext in IMAGES) return ai.ready ? { text: await ai.readImage(data, IMAGES[ext]), state: 'read' } : { text: '', state: 'Saved. Images need an AI key to be read.' };
   return { text: '', state: 'Saved, but this file type cannot be read yet.' };
 }
 
