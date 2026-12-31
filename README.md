@@ -2,6 +2,14 @@
 
 A personal assistant for technical operations. It reads your work conversations, finds requests, promises, approvals, blockers and deadlines, and shows what needs you today. It runs on your own computer.
 
+- **An agent** that explains, simplifies and sorts your work in the background, using your own NVIDIA NIM, Claude, ChatGPT or Gemini key. [More](#give-the-agent-an-ai)
+- **A plan for the day** that reshapes itself as WhatsApp and Gmail replies come in, and shows when you are free. [More](#the-agent-and-your-day)
+- **Voice and text**, both ways.
+- **A read-only connector**, so you can ask Claude, ChatGPT or Gemini about your work. [More](#use-opspilot-inside-claude-chatgpt-or-gemini)
+- **It never sends anything.** You copy and send every message yourself. [More](#what-it-will-never-do)
+
+It also works without an AI key.
+
 ## Install on Windows
 
 1. Download [OpsPilot-Setup.exe](https://github.com/ParthGawli37/opspilot/releases/latest/download/OpsPilot-Setup.exe).
@@ -14,6 +22,8 @@ powershell -c "irm https://raw.githubusercontent.com/ParthGawli37/opspilot/main/
 ```
 
 Nothing else needs installing, and no administrator rights are needed. The installer is not signed, so Windows may show a blue "Windows protected your PC" box. Choose **More info**, then **Run anyway**. It is built from this code by [GitHub Actions](https://github.com/ParthGawli37/opspilot/actions).
+
+If the command stops with an error, use the download in step 1 instead. It is the same installer. Right after a new version is published, it takes about 5 minutes to become available.
 
 To update, do the same again. To remove it, use Windows Settings, Apps. Your data stays unless you choose to delete it too.
 
@@ -134,6 +144,6 @@ On Windows, `OpsPilot.cmd` does this and starts the tray icon.
 | Database | `server/db.ts` (SQLite, built into Node) |
 | Screens | `web/` (React) |
 | Windows tray | `windows/tray.ps1` |
-| Windows installer | `windows/package.mjs`, `windows/installer.nsi`. Publishing a release with a new tag, such as `v0.2.0`, tests the installer and attaches it. |
+| Windows installer | `windows/package.mjs`, `windows/installer.nsi`, and `install.ps1`, which runs `windows/install.ps1`. Publishing a release with a new tag, such as `v0.2.0`, tests the installer and attaches it. |
 
 `npm test` runs the tests and `npm run typecheck` checks the types.
