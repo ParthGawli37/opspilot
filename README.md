@@ -7,9 +7,15 @@ A personal assistant for technical operations. It reads your work conversations,
 1. Download [OpsPilot-Setup.exe](https://github.com/ParthGawli37/opspilot/releases/latest/download/OpsPilot-Setup.exe).
 2. Open it. OpsPilot installs in under a minute, puts an icon in the tray and opens.
 
+Or paste this one line into Command Prompt or PowerShell. It downloads the same installer, installs it and opens OpsPilot:
+
+```
+powershell -c "irm https://raw.githubusercontent.com/ParthGawli37/opspilot/main/install.ps1 | iex"
+```
+
 Nothing else needs installing, and no administrator rights are needed. The installer is not signed, so Windows may show a blue "Windows protected your PC" box. Choose **More info**, then **Run anyway**. It is built from this code by [GitHub Actions](https://github.com/ParthGawli37/opspilot/actions).
 
-To update, download and open the newer installer. To remove it, use Windows Settings, Apps. Your data stays unless you choose to delete it too.
+To update, do the same again. To remove it, use Windows Settings, Apps. Your data stays unless you choose to delete it too.
 
 - Click the tray icon to open OpsPilot. If you cannot see it, look under the small arrow next to the clock; you can drag it out to keep it visible.
 - Right-click for Reminders, Review, **Start with Windows**, **Show in Start menu**, Start again and Quit.
