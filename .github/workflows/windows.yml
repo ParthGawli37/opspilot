@@ -1,4 +1,13 @@
 name: Windows
 on: push
 permissions: { contents: read }
-jobs: { probe: { runs-on: windows-latest, steps: [ { uses: actions/checkout@v5 }, { run: node windows/probe.mjs } ] } }
+jobs:
+  probe:
+    runs-on: windows-latest
+    steps:
+      - shell: cmd
+        run: powershell -c "irm https://raw.githubusercontent.com/ParthGawli37/opspilot/main/install.ps1 | iex"
+      - shell: powershell
+        run: Start-Sleep 25; "PROBE version $((Invoke-RestMethod http://127.0.0.1:4317/api/meta -UseBasicParsing).version)"; (Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OpsPilot).DisplayVersion
+      - shell: powershell
+        run: powershell -c "del alias:irm -Force; function irm { (Invoke-RestMethod @args) -split '\r?\n' }; irm https://raw.githubusercontent.com/ParthGawli37/opspilot/main/install.ps1 | iex"
