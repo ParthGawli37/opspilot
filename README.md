@@ -98,6 +98,6 @@ On Windows, `OpsPilot.cmd` does this and starts the tray icon.
 | Database | `server/db.ts` (SQLite, built into Node) |
 | Screens | `web/` (React) |
 | Windows tray | `windows/tray.ps1` |
-| Windows installer | `windows/package.mjs`, `windows/installer.nsi`. Pushing a tag such as `v0.1.0` tests and publishes it. |
+| Windows installer | `windows/package.mjs`, `windows/installer.nsi`. Publishing a release with a new tag, such as `v0.1.0`, tests the installer and attaches it. |
 
 `npm test` runs the tests and `npm run typecheck` checks the types.
