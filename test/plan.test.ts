@@ -36,3 +36,10 @@ test('work that does not fit is left for another day', () => {
   clock = new Date('2027-01-06T17:00:00'); const a = make(); for (let i = 0; i < 9; i++) createTask(a.db, { title: `Job ${i}`, owner: 'Sam', deadline: '2027-01-06' }, 'You');
   const p = dayPlan(a.db); assert.ok(p.slots.some((s) => s.title === 'Break')); assert.equal(p.slots.filter((s) => s.kind === 'task').length + p.moved, 9); assert.ok(p.moved > 0); assert.ok(p.slots.at(-1)!.to <= new Date('2027-01-06T19:00:00').toISOString());
 });
+test('the questions offered on the Agent page are answered without an AI key', async () => {
+  clock = new Date('2027-01-06T10:02:00'); const a = make();
+  createTask(a.db, { title: 'Send the invoice', owner: 'Sam', deadline: '2027-01-06' }, 'You'); createTask(a.db, { title: 'Tidy the wiki', owner: 'Sam', deadline: '2027-02-20' }, 'You'); createTask(a.db, { title: 'Get key', owner: 'Leo', status: 'Waiting for Vendor', next_follow_up: '2027-01-20' }, 'You');
+  const says = async (q: string) => (await ask(a.db, a.ai, q)).text;
+  assert.match(await says('What should I do first?'), /^Only think about this:\n- Send the invoice$/); assert.match(await says('Make my list simpler'), /Send the invoice/);
+  const wait = await says('What can safely wait until tomorrow?'); assert.match(wait, /Tidy the wiki/); assert.doesNotMatch(wait, /invoice/); assert.match(await says("Who hasn't replied to me?"), /waiting on:\n- Get key/);
+});

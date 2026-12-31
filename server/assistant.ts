@@ -4,6 +4,7 @@ import { unansweredQuestions, vendorNames } from './engine.ts';
 import { planText } from './plan.ts';
 import { clip, mentions, samePerson, tokens } from './text.ts';
 import { longDate, now, nowIso } from './time.ts';
+import { todos } from './todo.ts';
 import type { TaskView, Vendor } from './types.ts';
 import { attention, codeUpdates, nextAction, openTasks, taskViews, vendorViews } from './views.ts';
 
@@ -29,6 +30,14 @@ function lookUp(db: Db, q: string): Reply {
   const say = (text: string, tasks: TaskView[] = [], messageIds: number[] = []): Reply => ({ text, taskIds: tasks.map((t) => t.id), messageIds, by: 'rules' });
   if (/\b(my (day|plan|schedule)|day plan|plan (for )?(today|tomorrow)|schedule)\b/i.test(q)) return say(planText(db));
   const open = openTasks(db); const about = tasksFor(db, q);
+  if (!about && /\b(what|where) (should|do) i (do |start)|do first|start with|simpl|too much|overwhelm/i.test(q)) {
+    const first = todos(db).filter((x) => !x.done); if (!first.length) return say('Nothing needs you right now. Take a break.');
+    const rest = first.length - 3; return say(`Only think about ${first.length === 1 ? 'this' : 'these'}:\n${first.slice(0, 3).map((x) => `- ${x.title}`).join('\n')}${rest > 0 ? `\nThe other ${rest} can come after.` : ''}`, open.filter((t) => first.slice(0, 3).some((x) => x.taskId === t.id)));
+  }
+  if (!about && /\b(can|could|safely) .*(wait|later|tomorrow)|postpone/i.test(q)) {
+    const now = new Set(todos(db).map((x) => x.taskId)); const w = open.filter((t) => !now.has(t.id) && t.status !== 'Blocked' && t.kind !== 'approval');
+    return say(w.length ? `Nothing on these is due today, so they can wait:\n${list(w.slice(0, 8))}${w.length > 8 ? `\nAnd ${w.length - 8} more.` : ''}` : 'Nothing is clearly safe to leave. Your plan for the day shows what fits.', w.slice(0, 8));
+  }
   if (/what happened|happened in|summar|today in|new in/i.test(q)) {
     const convs = db.all<{ id: number; name: string; connector: string }>('SELECT id,name,connector FROM conversations');
     const named = convs.filter((c) => mentions(q, c.name));
@@ -46,6 +55,10 @@ function lookUp(db: Db, q: string): Reply {
   if (/vendor/i.test(q) && /(respond|repl|silent|quiet|heard)/i.test(q)) {
     const v = vendorViews(db).filter((x) => x.notResponding);
     return say(v.length ? `Waiting on a reply from:\n${v.map((x) => `- ${x.name}: ${x.silentDays === null ? 'no reply on record' : `last reply ${x.silentDays} days ago`}, ${x.waitingCount} open`).join('\n')}` : 'Every vendor with open work has replied recently.', open.filter((t) => t.status === 'Waiting for Vendor' && v.some((x) => x.id === t.vendor_id)));
+  }
+  if (/\bwho\b.*(repl|respond|answer|got back)|waiting (on|for)/i.test(q) && !about) {
+    const w = open.filter((t) => t.status.startsWith('Waiting'));
+    return say(w.length ? `You are waiting on:\n${list(w)}` : 'You are not waiting on anyone.', w);
   }
   if (/approv|sign.?off/i.test(q)) {
     const a = open.filter((t) => t.kind === 'approval' && (!about || about.tasks.includes(t)));
