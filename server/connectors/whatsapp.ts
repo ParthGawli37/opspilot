@@ -12,8 +12,8 @@ const hash = (...s: string[]) => createHash('sha256').update(s.join('\u0000')).d
 const key = (name: string, sender: string, at: Date, body: string) => hash(name, sender, String(Math.floor(at.getTime() / 60_000)), body);
 
 /**
- * EXPERIMENTAL. Opens WhatsApp Web in a normal, visible Chrome window that the user signs in to, and reads the screen.
- * It makes no attempt to hide that Chrome is automated. It cannot send, reply, react, forward or delete.
+ * EXPERIMENTAL. Opens WhatsApp Web in a normal, visible Chrome or Edge window that the user signs in to, and reads the screen.
+ * It makes no attempt to hide that it is automated. It cannot send, reply, react, forward or delete.
  */
 export class WhatsApp implements Connector {
   readonly id = 'whatsapp'; readonly label = 'WhatsApp'; readonly everyMinutes = 0.33;
@@ -31,7 +31,7 @@ export class WhatsApp implements Connector {
     const lastSync = getState<string>(this.ctx.db, 'sync.whatsapp');
     if (this.error) return { state: 'error', detail: this.error, lastSync };
     if (!this.page) return { state: 'off', detail: 'Not running', lastSync };
-    if (this.screen === 'sign-in') return { state: 'needs you', detail: 'Scan the QR code in the Chrome window with your phone.', lastSync };
+    if (this.screen === 'sign-in') return { state: 'needs you', detail: 'Scan the QR code in the WhatsApp window with your phone.', lastSync };
     if (this.screen !== 'chats') return { state: 'working', detail: 'Opening WhatsApp Web', lastSync };
     const n = getSettings(this.ctx.db).whatsappChats.length;
     return n ? { state: 'ready', detail: `Watching ${n} ${n === 1 ? 'chat' : 'chats'}`, lastSync } : { state: 'needs you', detail: 'Choose which chats to watch.', lastSync };
@@ -40,9 +40,10 @@ export class WhatsApp implements Connector {
     if (this.page) return;
     if (!getSettings(this.ctx.db).whatsappAcceptedRisk) throw new Error('Read and accept the WhatsApp notice first.');
     const { chromium } = await import('playwright-core');
-    try {
-      this.browser = await chromium.launchPersistentContext(`${this.ctx.dataDir}/whatsapp-profile`, { headless: this.launch.headless, viewport: null, ...(this.launch.executablePath ? { executablePath: this.launch.executablePath } : { channel: 'chrome' }) });
-    } catch { this.error = 'Google Chrome could not be opened. Install Chrome, close any window left from last time, and try again.'; throw new Error(this.error); }
+    // Chrome if it is installed, otherwise Edge, which comes with Windows. Each keeps its own sign-in.
+    const tries = this.launch.executablePath ? [{ dir: 'whatsapp-profile', executablePath: this.launch.executablePath }] : [{ dir: 'whatsapp-profile', channel: 'chrome' }, { dir: 'whatsapp-profile-edge', channel: 'msedge' }];
+    for (const { dir, ...which } of tries) if (!this.browser) this.browser = await chromium.launchPersistentContext(`${this.ctx.dataDir}/${dir}`, { headless: this.launch.headless, viewport: null, ...which }).catch(() => null);
+    if (!this.browser) { this.error = 'Neither Chrome nor Edge could be opened. Close any WhatsApp window left from last time and try again.'; throw new Error(this.error); }
     this.error = null;
     this.browser.on('close', () => { this.browser = null; this.page = null; this.screen = null; });
     this.page = this.browser.pages()[0] ?? (await this.browser.newPage());

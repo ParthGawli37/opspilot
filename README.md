@@ -2,26 +2,19 @@
 
 A personal assistant for technical operations. It reads your work conversations, finds requests, promises, approvals, blockers and deadlines, and shows what needs you today. It runs on your own computer.
 
-## Start it
+## Install on Windows
 
-You need [Node.js](https://nodejs.org) 22.18 or newer. For live WhatsApp you also need Google Chrome.
+1. Download [OpsPilot-Setup.exe](https://github.com/ParthGawli37/opspilot/releases/latest/download/OpsPilot-Setup.exe).
+2. Open it. OpsPilot installs in under a minute, puts an icon in the tray and opens.
 
-```
-npm install
-npm run demo     # sample data, at http://localhost:4318
-npm start        # your own workspace, at http://localhost:4317
-```
+Nothing else needs installing, and no administrator rights are needed. The installer is not signed, so Windows may show a blue "Windows protected your PC" box. Choose **More info**, then **Run anyway**. It is built from this code by [GitHub Actions](https://github.com/ParthGawli37/opspilot/actions).
 
-### From the Windows tray
+To update, download and open the newer installer. To remove it, use Windows Settings, Apps. Your data stays unless you choose to delete it too.
 
-Double-click `OpsPilot.cmd`. It prepares everything, puts an icon in the tray and opens the page. No terminal stays open.
-
-- Click the icon to open OpsPilot. If you cannot see it, look under the small arrow next to the clock; you can drag it out to keep it visible.
-- Right-click for Reminders, Review, **Start with Windows**, **Show in Start menu**, Start again and Quit. Both shortcuts are off until you tick them.
+- Click the tray icon to open OpsPilot. If you cannot see it, look under the small arrow next to the clock; you can drag it out to keep it visible.
+- Right-click for Reminders, Review, **Start with Windows**, **Show in Start menu**, Start again and Quit.
 - Reminders pop up from the tray even when the page is closed.
-- Windows may warn about the file the first time, because it came from the internet. If something fails, clicking the message opens `data/live/opspilot.log`.
-
-Otherwise, leave the terminal window open. OpsPilot only watches while it is running, from the tray or the terminal. The sample and your own workspace are kept in separate folders under `data/`.
+- OpsPilot only watches while it is running.
 
 ## Connect your sources
 
@@ -59,7 +52,7 @@ The to-do list and reminders build themselves from deadlines, follow-ups and una
 
 ## WhatsApp, in plain terms
 
-Live watching is experimental. It opens WhatsApp Web in a visible Chrome window that you sign in to. WhatsApp's terms restrict automated use, so there is some risk to your account, and OpsPilot makes no attempt to hide that Chrome is automated.
+Live watching is experimental. It opens WhatsApp Web in a visible Chrome or Edge window that you sign in to. WhatsApp's terms restrict automated use, so there is some risk to your account, and OpsPilot makes no attempt to hide that Chrome is automated.
 
 It never opens a chat, because that would send read receipts. This has two effects:
 
@@ -70,9 +63,21 @@ Images and files in live chats are not read yet. Use Export chat with media for 
 
 ## Your data
 
-Everything is in `data/live`: the database, original documents, the WhatsApp sign-in and `secret.key`, which unlocks your saved credentials. Anyone who can read that folder can read your messages, so keep it private and back it up. To keep the key elsewhere, set `OPSPILOT_KEY` to 64 hex characters before the first start.
+Everything is in `%LOCALAPPDATA%\OpsPilot\live` (or `data/live` when run from source): the database, original documents, the WhatsApp sign-in and `secret.key`, which unlocks your saved credentials. Anyone who can read that folder can read your messages, so keep it private and back it up. To keep the key elsewhere, set `OPSPILOT_KEY` to 64 hex characters before the first start.
 
 The page is only reachable from this computer. There is no login, so anyone using your computer account can open it.
+
+## Run from source
+
+You need [Node.js](https://nodejs.org) 22.18 or newer.
+
+```
+npm install
+npm run demo     # sample data, at http://localhost:4318
+npm start        # your own workspace, at http://localhost:4317
+```
+
+On Windows, `OpsPilot.cmd` does this and starts the tray icon.
 
 ## How it is built
 
@@ -86,6 +91,7 @@ The page is only reachable from this computer. There is no login, so anyone usin
 | Sources | `server/connectors/` |
 | Database | `server/db.ts` (SQLite, built into Node) |
 | Screens | `web/` (React) |
-| Windows tray | `OpsPilot.cmd`, `windows/tray.ps1` |
+| Windows tray | `windows/tray.ps1` |
+| Windows installer | `windows/package.mjs`, `windows/installer.nsi`. Pushing a tag such as `v0.1.0` tests and publishes it. |
 
 `npm test` runs the tests and `npm run typecheck` checks the types.

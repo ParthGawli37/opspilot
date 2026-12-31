@@ -1,11 +1,29 @@
 # The OpsPilot icon in the Windows tray. It starts the server, opens the page, shows reminders and stops the server on Quit.
-param([switch]$Launch, [switch]$Demo)
+param([switch]$Launch, [switch]$Demo, [switch]$Quit)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $port = 4317; $name = 'OpsPilot'; $folder = 'live'; $extra = ''
 if ($Demo) { $port = 4318; $name = 'OpsPilot sample'; $folder = 'demo'; $extra = ' -Demo' }
 $url = "http://localhost:$port"
 $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+
+# The installed app brings its own Node.js and keeps its data outside the program folder, so updating never touches it.
+$node = Join-Path $root 'node.exe'; $data = Join-Path $root "data\$folder"
+if (Test-Path -LiteralPath $node) { $data = Join-Path $env:LOCALAPPDATA "OpsPilot\$folder"; $env:OPSPILOT_DATA = $data }
+else { $node = (Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source }
+
+# The installer uses this to close a running OpsPilot before it replaces or removes the files.
+if ($Quit) {
+  foreach ($p in 4317, 4318) {
+    $running = $null
+    if (-not [System.Threading.Mutex]::TryOpenExisting("Local\OpsPilot-$p", [ref]$running)) { continue }
+    $ask = $null
+    if ([System.Threading.EventWaitHandle]::TryOpenExisting("Local\OpsPilot-$p-quit", [ref]$ask)) { [void]$ask.Set() }
+    try { if ($running.WaitOne(15000)) { $running.ReleaseMutex() } } catch [System.Threading.AbandonedMutexException] { $running.ReleaseMutex() }
+    $running.Dispose()
+  }
+  exit 0
+}
 
 # Start again without a console window, then let the visible one close.
 if ($Launch) {
@@ -24,6 +42,7 @@ function Open-Page([string]$page = '') { Start-Process "$url/$page" }
 $first = $false
 $mutex = New-Object System.Threading.Mutex($true, "Local\OpsPilot-$port", [ref]$first)
 if (-not $first) { Open-Page; exit 0 }
+$quitAsked = New-Object System.Threading.EventWaitHandle($false, [System.Threading.EventResetMode]::AutoReset, "Local\OpsPilot-$port-quit")
 
 $script:server = $null; $script:seen = @(); $script:openWhenReady = $true; $script:told = $false; $script:page = ''
 function Get-Meta { try { Invoke-RestMethod -Uri "http://127.0.0.1:$port/api/meta" -TimeoutSec 3 -UseBasicParsing } catch { $null } }
@@ -31,7 +50,8 @@ function Start-Server {
   $script:told = $false
   if (Get-Meta) { return } # Already running, for example from a terminal.
   $i = New-Object System.Diagnostics.ProcessStartInfo
-  $i.FileName = (Get-Command node -CommandType Application | Select-Object -First 1).Source
+  if (-not $node) { throw 'Node.js was not found.' }
+  $i.FileName = $node
   $i.Arguments = '--disable-warning=ExperimentalWarning server/main.ts --tray'
   if ($Demo) { $i.Arguments += ' --demo' }
   $i.WorkingDirectory = $root; $i.UseShellExecute = $false; $i.CreateNoWindow = $true; $i.RedirectStandardInput = $true
@@ -68,11 +88,12 @@ $auto = Add-Item 'Start with Windows' { Switch-Link 'Startup' }
 $start = Add-Item 'Show in Start menu' { Switch-Link 'Programs' }
 $again = Add-Item 'Start again' { Stop-Server; $script:openWhenReady = $true; Start-Server; $timer.Interval = 1000 }
 [void]$menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
-[void](Add-Item 'Quit' { $timer.Stop(); $icon.Visible = $false; Stop-Server; [System.Windows.Forms.Application]::Exit() })
+function Close-All { $timer.Stop(); $listen.Stop(); $icon.Visible = $false; Stop-Server; [System.Windows.Forms.Application]::Exit() }
+[void](Add-Item 'Quit' { Close-All })
 $menu.add_Opening({ $auto.Checked = Test-Path -LiteralPath (Get-Link 'Startup'); $start.Checked = Test-Path -LiteralPath (Get-Link 'Programs') })
 $icon.ContextMenuStrip = $menu
 $icon.add_MouseClick({ param($from, $e) if ($e.Button -eq [System.Windows.Forms.MouseButtons]::Left) { Open-Page } })
-$icon.add_BalloonTipClicked({ if ($script:page -eq 'log') { Start-Process notepad.exe "`"$(Join-Path $root "data\$folder\opspilot.log")`"" } else { Open-Page $script:page } })
+$icon.add_BalloonTipClicked({ if ($script:page -eq 'log') { Start-Process notepad.exe "`"$(Join-Path $data 'opspilot.log')`"" } else { Open-Page $script:page } })
 function Show-Tip([string]$title, [string]$text, [string]$page) { $script:page = $page; $icon.ShowBalloonTip(8000, $title, $text, [System.Windows.Forms.ToolTipIcon]::Info) }
 
 $timer = New-Object System.Windows.Forms.Timer
@@ -96,7 +117,11 @@ $timer.add_Tick({
   elseif ($fresh.Count -gt 1) { Show-Tip "$($fresh.Count) OpsPilot reminders" (($fresh | Select-Object -First 3 | ForEach-Object { $_.title }) -join "`n") '#reminders' }
 })
 
+$listen = New-Object System.Windows.Forms.Timer
+$listen.Interval = 500
+$listen.add_Tick({ if ($quitAsked.WaitOne(0)) { Close-All } })
+
 $icon.Visible = $true
-try { Start-Server; $timer.Start(); [System.Windows.Forms.Application]::Run() }
+try { Start-Server; $timer.Start(); $listen.Start(); [System.Windows.Forms.Application]::Run() }
 catch { [void][System.Windows.Forms.MessageBox]::Show("$name could not start. $($_.Exception.Message)", $name) }
 finally { $icon.Visible = $false; $icon.Dispose(); Stop-Server; $mutex.ReleaseMutex() }
